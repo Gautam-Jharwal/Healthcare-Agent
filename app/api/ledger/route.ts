@@ -1,0 +1,115 @@
+import { NextRequest } from "next/server";
+import {
+  ensureRegistered,
+  grantAccess,
+  ledgerState,
+  revokeAccess,
+  submitCase,
+  tamperDocument,
+  getStorage,
+  AGENT_ID,
+  PARTIES,
+  type SubmitDocInput,
+} from "@/lib/ledger";
+import type { DocKind } from "@/lib/cases";
+import { rateLimited, clientKey } from "@/lib/ratelimit";
+
+export const runtime = "nodejs";
+export const maxDuration = 60;
+export const dynamic = "force-dynamic";
+
+const KINDS: DocKind[] = ["physician_note", "patient_diary", "lab_report", "ae_form"];
+const LIMITS = { docs: 4, chars: 20000, total: 60000 };
+
+function bad(message: string, status = 400) {
+  return Response.json({ error: message }, { status });
+}
+
+/** GET /api/ledger → parties, cases, every block, and whether the chain verifies. */
+export async function GET() {
+  try {
+    await ensureRegistered();
+    return Response.json(await ledgerState());
+  } catch (e) {
+    return bad(e instanceof Error ? e.message : "the ledger could not be read", 500);
+  }
+}
+
+/**
+ * POST /api/ledger
+ *   { action: "submit", source, caseLabel, documents: [{title, kind, text}] }
+ *   { action: "grant" | "revoke", docId, to?, reason? }
+ *   { action: "tamper", docId }        demo only
+ *   { action: "reset" }                demo only
+ */
+export async function POST(req: NextRequest) {
+  if (rateLimited("ledger:" + clientKey(req), 40, 5 * 60 * 1000))
+    return bad("Too many ledger writes from this address. Wait a few minutes and try again.", 429);
+
+  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body) return bad("Request body must be JSON.");
+  const action = String(body.action ?? "");
+
+  try {
+    if (action === "submit") {
+      const source = String(body.source ?? "");
+      if (!PARTIES.some((p) => p.id === source && p.role === "source")) return bad("Choose one of the submitting parties.");
+      const raw = body.documents;
+      if (!Array.isArray(raw) || raw.length === 0) return bad("Add at least one document.");
+      if (raw.length > LIMITS.docs) return bad(`At most ${LIMITS.docs} documents per submission.`);
+
+      let total = 0;
+      const documents: SubmitDocInput[] = [];
+      for (const [i, d] of raw.entries()) {
+        const u = d as { title?: unknown; kind?: unknown; text?: unknown };
+        const text = String(u.text ?? "");
+        if (!text.replace(/\s/g, "").length) return bad(`Document ${i + 1} is empty.`);
+        if (text.length > LIMITS.chars) return bad(`Document ${i + 1} is longer than ${LIMITS.chars.toLocaleString()} characters.`, 413);
+        total += text.length;
+        documents.push({
+          title: String(u.title ?? "").slice(0, 120),
+          kind: (KINDS.includes(u.kind as DocKind) ? u.kind : "physician_note") as DocKind,
+          text,
+        });
+      }
+      if (total > LIMITS.total) return bad(`The submission totals more than ${LIMITS.total.toLocaleString()} characters.`, 413);
+
+      const result = await submitCase(source, String(body.caseLabel ?? ""), documents);
+      return Response.json({ ...result, state: await ledgerState() });
+    }
+
+    if (action === "grant" || action === "revoke") {
+      const docId = String(body.docId ?? "");
+      if (!docId) return bad("Which document?");
+      const to = String(body.to ?? AGENT_ID);
+      if (!PARTIES.some((p) => p.id === to)) return bad(`"${to}" is not a party on this ledger.`);
+      const block =
+        action === "grant"
+          ? await grantAccess(docId, to)
+          : await revokeAccess(docId, to, typeof body.reason === "string" ? body.reason : undefined);
+      return Response.json({ seq: block.seq, type: block.type, state: await ledgerState() });
+    }
+
+    if (action === "tamper") {
+      const docId = String(body.docId ?? "");
+      const r = await tamperDocument(docId);
+      if (!r.ok) return bad(`There is no stored document "${docId}" to alter.`, 404);
+      return Response.json({
+        ok: true,
+        at: r.at,
+        note: "One byte of the stored ciphertext was flipped. The log is untouched, so the chain still verifies — but the agent's hash check on this document will now fail.",
+        state: await ledgerState(),
+      });
+    }
+
+    if (action === "reset") {
+      await getStorage().clear();
+      await ensureRegistered();
+      return Response.json({ ok: true, state: await ledgerState() });
+    }
+
+    return bad(`Unknown action "${action}".`);
+  } catch (e) {
+    return bad(e instanceof Error ? e.message : "the ledger operation failed", 400);
+  }
+}

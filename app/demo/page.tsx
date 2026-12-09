@@ -1,14 +1,24 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from "react";
+import Link from "next/link";
 import Header, { type RunMode } from "@/components/Header";
 import Pipeline, { pipelineFromRun } from "@/components/Pipeline";
 import { CORE_CASES, STRESS_CASES, HELDOUT_CASES, DOC_KIND_LABEL, type DocKind, type CaseBundle } from "@/lib/cases";
 import type { CaseFile, ExtractedField, TraceEntry, ReviewAction, Citation } from "@/lib/engine/types";
 import { buildE2BExport } from "@/lib/e2b";
 import { appendAudit, verifyChain, type AuditEntry } from "@/lib/audit";
+import type { LedgerCaseSummary } from "@/lib/ledger/types";
 
 type Routing = { after: string; condition: string; chose: "draft" | "escalate" | "hold"; because: string };
+/** What the server reported about a run whose documents came from the ledger. */
+type LedgerRunInfo = {
+  ledgerCase: string;
+  documents: { docId: string; title: string; kind: DocKind }[];
+  checks: { docId: string; title: string; cipherHash: string; hashMatched: boolean }[];
+  denied: { docId: string; title: string; reason: string }[];
+  accessBlocks: number[];
+};
 type DraftDoc = { kind: DocKind; title: string; text: string; pages?: string[]; fileName?: string };
 type Pending = Record<string, Omit<ReviewAction, "at"> & { at?: string }>;
 
@@ -170,7 +180,17 @@ export default function Workbench() {
   const [chainOk, setChainOk] = useState<string | null>(null);
   const [tab, setTab] = useState<"query" | "letter">("query");
   const [drawer, setDrawer] = useState<{ docId: string; page: number; quotes: string[] } | null>(null);
-  const lastBundle = useRef<{ caseId?: string; uploaded?: DraftDoc[] } | null>(null);
+  const lastBundle = useRef<{ caseId?: string; uploaded?: DraftDoc[]; ledgerCase?: string } | null>(null);
+
+  /** Cases waiting on the shared ledger, and what the ledger reported for this run. */
+  const [ledgerCases, setLedgerCases] = useState<LedgerCaseSummary[]>([]);
+  const [ledgerInfo, setLedgerInfo] = useState<LedgerRunInfo | null>(null);
+  const loadLedger = useCallback(() => {
+    fetch("/api/ledger", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((j) => setLedgerCases(Array.isArray(j?.cases) ? j.cases : []))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     try { const r = localStorage.getItem("sure-reviewer"); if (r) setReviewer(r); } catch {}
@@ -193,13 +213,17 @@ export default function Workbench() {
     return auditQueue.current;
   }, []);
 
-  async function run(opts: { caseId?: string; uploaded?: DraftDoc[]; reviews?: Record<string, ReviewAction> }) {
+  async function run(opts: { caseId?: string; uploaded?: DraftDoc[]; ledgerCase?: string; reviews?: Record<string, ReviewAction> }) {
     setRunning(true); setTrace([]); setRouting(null); setFile(null); setDone(false); setError(null);
-    setDecision(null); setAttested(false); setEditing(null); setTab("query");
-    lastBundle.current = { caseId: opts.caseId, uploaded: opts.uploaded };
+    setDecision(null); setAttested(false); setEditing(null); setTab("query"); setLedgerInfo(null);
+    lastBundle.current = { caseId: opts.caseId, uploaded: opts.uploaded, ledgerCase: opts.ledgerCase };
     const body: Record<string, unknown> = { reviews: opts.reviews ?? {} };
     let key = opts.caseId ?? "";
-    if (opts.uploaded) {
+    if (opts.ledgerCase) {
+      // The server decrypts from the ledger; the browser never sees the text.
+      key = opts.ledgerCase;
+      body.ledgerCase = opts.ledgerCase;
+    } else if (opts.uploaded) {
       const id = uploadId ?? `UPLOAD-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
       setUploadId(id);
       key = id;
@@ -226,6 +250,7 @@ export default function Workbench() {
         for (const line of lines) {
           if (!line.trim()) continue;
           const ev = JSON.parse(line);
+          if (ev.kind === "meta") setLedgerInfo(ev.ledger ?? null);
           if (ev.kind === "step") { setTrace((t) => [...t, ev.trace]); setFile(ev.file); }
           if (ev.kind === "routing") { setRouting(ev.routing); setFile(ev.file); }
           if (ev.kind === "done") { final = ev.file; setFile(ev.file); }
@@ -236,6 +261,10 @@ export default function Workbench() {
       if (final) {
         setRunMode({ mode: final.mode, model: final.modelVersion });
         setOutcomes((o) => ({ ...o, [final!.caseId]: { level: final!.riskRank?.level ?? "", route: final!.route ?? "" } }));
+        if (opts.ledgerCase) {
+          await log(final.caseId, "Shared ledger", "Documents pulled from the ledger", `${final.documents.length} document(s) decrypted after a chain, hash and access check; an ACCESS entry was written for each`);
+          loadLedger();
+        }
         await log(final.caseId, "SURE agent chain", isResume ? "Chain resumed with reviewer decisions" : "Chain run", `mode ${final.mode}${final.modelVersion ? ` (${final.modelVersion})` : ""}; route ${final.route}; risk ${final.riskRank?.level}; ${final.gaps.length} open item(s)`);
         if (isResume) {
           setFlash(Object.keys(opts.reviews!));
@@ -256,6 +285,28 @@ export default function Workbench() {
     setApplied({}); setPending({});
     run({ caseId: c.id });
   }
+
+  /** Runs a case the parties submitted to the shared ledger. */
+  const pickLedgerCase = useCallback((ledgerCase: string) => {
+    setComposing(false);
+    setSelected(ledgerCase);
+    setApplied({}); setPending({});
+    run({ ledgerCase });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // A link from the ledger page: /demo?ledger=<case>. Read from the URL rather
+  // than useSearchParams so the page needs no Suspense boundary.
+  const autoRan = useRef(false);
+  useEffect(() => {
+    loadLedger();
+    if (autoRan.current) return;
+    autoRan.current = true;
+    try {
+      const id = new URLSearchParams(window.location.search).get("ledger");
+      if (id) pickLedgerCase(id);
+    } catch {}
+  }, [loadLedger, pickLedgerCase]);
 
   function runComposer() {
     const usable = docs.filter((d) => (d.pages?.join("") ?? d.text).trim().length > 0);
@@ -339,7 +390,7 @@ export default function Workbench() {
     for (const [k, v] of Object.entries(pending)) all[k] = { ...v, at: v.at ?? new Date().toISOString() } as ReviewAction;
     setApplied(all); setPending({});
     const lb = lastBundle.current;
-    run({ caseId: lb?.uploaded ? undefined : lb?.caseId, uploaded: lb?.uploaded, reviews: all });
+    run({ caseId: lb?.uploaded || lb?.ledgerCase ? undefined : lb?.caseId, uploaded: lb?.uploaded, ledgerCase: lb?.ledgerCase, reviews: all });
   }
 
   async function approve() {
@@ -496,6 +547,40 @@ ${file.narrative ? `<h2>Narrative</h2><div class="narr">${esc(file.narrative)}</
               </div>
             ))}
 
+          {!composing && (
+            <div className="case-group">
+              <h3>Shared ledger</h3>
+              {!ledgerCases.length && (
+                <p className="small muted" style={{ padding: "2px 2px 6px" }}>
+                  Nothing submitted yet. Parties submit their own documents on the <Link href="/ledger">Ledger</Link> page; the agent reads them from there instead of from an upload.
+                </p>
+              )}
+              {ledgerCases.map((c) => (
+                <button
+                  key={c.ledgerCase}
+                  className="case-btn"
+                  aria-pressed={selected === c.ledgerCase}
+                  onClick={() => pickLedgerCase(c.ledgerCase)}
+                  disabled={running || c.readable === 0}
+                  title={c.readable === 0 ? "Every document in this case has been revoked for the agent" : `Submitted by ${c.sourceName}`}
+                >
+                  <span className="id">{c.ledgerCase}</span>
+                  {outcomes[c.ledgerCase] ? (
+                    <span className={`chip lvl-${outcomes[c.ledgerCase].level}`}>{outcomes[c.ledgerCase].route === "draft" ? outcomes[c.ledgerCase].level : outcomes[c.ledgerCase].route}</span>
+                  ) : c.readable === 0 ? (
+                    <span className="chip st-conflict">revoked</span>
+                  ) : (
+                    <span />
+                  )}
+                  <span className="lb">{c.caseLabel}</span>
+                  <span className="bl">
+                    {c.sourceName} · {c.readable} readable{c.revoked ? `, ${c.revoked} revoked` : ""} · {c.reads} read{c.reads === 1 ? "" : "s"}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
           {composing && (
             <div className="composer">
               <p className="small muted">Upload your documents here. Accepted formats: .pdf, .txt. Up to four documents per case. Use synthetic data only.</p>
@@ -563,6 +648,50 @@ ${file.narrative ? `<h2>Narrative</h2><div class="narr">${esc(file.narrative)}</
           )}
           {error && <div className="banner esc" role="alert"><span className="ic" aria-hidden>!</span><h3>{error}</h3></div>}
 
+          {ledgerInfo && (
+            <div className="card">
+              <header><h2>Where these documents came from</h2></header>
+              <div className="body">
+              <p className="small muted" style={{ marginBottom: 8 }}>
+                Pulled from the shared ledger, not uploaded. The whole log was verified first, every document was re-hashed and compared with the
+                hash recorded when it was submitted, and the agent decrypted only what its own key could open. Each read wrote an entry back to
+                the log. Single-node demo ledger: tamper-evident, not decentralised.
+              </p>
+              <div className="matrix-wrap">
+                <table className="matrix ledger-table">
+                  <thead>
+                    <tr>
+                      <th style={{ textAlign: "left" }}>Document</th>
+                      <th style={{ textAlign: "left" }}>Hash recorded on the ledger</th>
+                      <th>Stored bytes match</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ledgerInfo.checks.map((c) => (
+                      <tr key={c.docId}>
+                        <td style={{ textAlign: "left" }}>{c.title}</td>
+                        <td style={{ textAlign: "left" }}><code className="fp" title={c.cipherHash}>{c.cipherHash.slice(0, 16)}…</code></td>
+                        <td className={c.hashMatched ? "ok" : "no"}>{c.hashMatched ? "✓" : "✗"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="small muted" style={{ marginTop: 8 }}>
+                ACCESS {ledgerInfo.accessBlocks.length === 1 ? "entry" : "entries"} written at {ledgerInfo.accessBlocks.join(", ")}.{" "}
+                {ledgerInfo.denied.length > 0 && (
+                  <>
+                    <b>{ledgerInfo.denied.length} document(s) were withheld:</b>{" "}
+                    {ledgerInfo.denied.map((d) => `${d.title} (${d.reason})`).join("; ")}. The case was processed without them, so anything they
+                    would have supplied appears as a gap.
+                  </>
+                )}{" "}
+                <Link href="/ledger">Open the ledger</Link>
+              </p>
+              </div>
+            </div>
+          )}
+
           {!file && !running && (
             <div className="empty">
               <h2>Pick a case to run the agents</h2>
@@ -580,6 +709,7 @@ ${file.narrative ? `<h2>Narrative</h2><div class="narr">${esc(file.narrative)}</
                     <div className="chips">
                       {file.riskRank && <span className={`chip lvl-${file.riskRank.level}`}>{file.riskRank.level}</span>}
                       {file.route && <span className={`chip ${file.route === "draft" ? "st-sourced" : file.route === "escalate" ? "st-conflict" : "st-gap"}`}>{file.route === "draft" ? "drafted" : file.route === "escalate" ? "escalated" : "held for follow-up"}</span>}
+                      {ledgerInfo && <span className="chip st-adjudicated" title="The documents were read from the shared ledger, not uploaded">from the ledger</span>}
                       {Object.keys(applied).length > 0 && <span className="chip st-human">{Object.keys(applied).length} reviewer decision(s)</span>}
                       {done && <span className="chip plain">{file.mode === "live" ? `model: ${file.modelVersion}` : file.mode === "degraded" ? "model partly failed; rules used" : file.mode === "mock" ? "mock model" : "rules only"}</span>}
                     </div>

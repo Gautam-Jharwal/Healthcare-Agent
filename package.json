@@ -8,7 +8,8 @@
     "start": "next start",
     "smoke": "tsx scripts/smoke.ts",
     "eval": "tsx scripts/eval.ts",
-    "test": "tsx scripts/corner.ts"
+    "test": "tsx scripts/corner.ts",
+    "test:ledger": "tsx scripts/ledger.ts"
   },
   "dependencies": {
     "next": "15.5.28",

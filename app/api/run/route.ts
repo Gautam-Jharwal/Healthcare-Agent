@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { CASES, getCase, ICSR_FIELDS, type CaseBundle, type DocKind } from "@/lib/cases";
 import { runGraph } from "@/lib/engine/graph";
 import { configuredProvider, modelChain } from "@/lib/engine/llm";
+import { readForAgent } from "@/lib/ledger";
 import type { ReviewAction } from "@/lib/engine/types";
 import { rateLimited, clientKey } from "@/lib/ratelimit";
 
@@ -50,8 +51,21 @@ export async function POST(req: NextRequest) {
 
   let bundle: CaseBundle | undefined;
   const uploaded = body.uploaded as { title?: string; kind?: string; text?: string; pages?: string[] }[] | undefined;
+  const ledgerCase = typeof body.ledgerCase === "string" ? body.ledgerCase : null;
+  let ledgerRead: Awaited<ReturnType<typeof readForAgent>> | null = null;
 
-  if (uploaded !== undefined) {
+  if (ledgerCase) {
+    // The documents are decrypted here, on the server, and never travel to the
+    // browser. readForAgent verifies the chain, checks the stored bytes against
+    // the hash on the ledger, requires an active grant to the agent, and writes
+    // an ACCESS block. Any of those failing throws, and no run starts.
+    try {
+      ledgerRead = await readForAgent(ledgerCase);
+      bundle = ledgerRead.bundle;
+    } catch (e) {
+      return bad(e instanceof Error ? e.message : "the ledger could not be read", 409);
+    }
+  } else if (uploaded !== undefined) {
     if (!Array.isArray(uploaded) || uploaded.length === 0) return bad("Add at least one document.");
     if (uploaded.length > LIMITS.docs) return bad(`At most ${LIMITS.docs} documents per case.`);
     let total = 0;
@@ -85,7 +99,22 @@ export async function POST(req: NextRequest) {
     async start(controller) {
       const send = (obj: unknown) => controller.enqueue(encoder.encode(JSON.stringify(obj) + "\n"));
       const p = configuredProvider();
-      send({ kind: "meta", provider: p, chain: modelChain(p) });
+      send({
+        kind: "meta",
+        provider: p,
+        chain: modelChain(p),
+        ...(ledgerRead
+          ? {
+              ledger: {
+                ledgerCase,
+                documents: ledgerRead.bundle.documents.map((d) => ({ docId: d.id, title: d.title, kind: d.kind })),
+                checks: ledgerRead.checks,
+                denied: ledgerRead.denied,
+                accessBlocks: ledgerRead.accessBlocks,
+              },
+            }
+          : {}),
+      });
       try {
         for await (const ev of runGraph(bundle!, reviews)) send(ev);
       } catch (err) {

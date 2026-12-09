@@ -7,7 +7,7 @@ type Health = { provider: string | null; ok: boolean | null; model?: string | nu
 
 export type RunMode = { mode: "live" | "degraded" | "seeded" | "mock"; model: string | null } | null;
 
-export default function Header({ current, runMode }: { current: "home" | "overview" | "demo" | "eval" | "study"; runMode?: RunMode }) {
+export default function Header({ current, runMode }: { current: "home" | "overview" | "demo" | "eval" | "study" | "ledger"; runMode?: RunMode }) {
   const [health, setHealth] = useState<Health | null>(null);
   const [theme, setTheme] = useState<string | null>(null);
 
@@ -47,6 +47,7 @@ export default function Header({ current, runMode }: { current: "home" | "overvi
     ["/", "Home", "home"],
     ["/overview", "Overview", "overview"],
     ["/demo", "Analysis", "demo"],
+    ["/ledger", "Ledger", "ledger"],
     ["/eval", "Evaluation", "eval"],
   ];
 

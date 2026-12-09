@@ -1,0 +1,269 @@
+/**
+ * Tests for the shared document ledger. No server needed:
+ *   npx tsx scripts/ledger.ts
+ *
+ * These check the refusals, not the happy path alone: a tampered blob, a
+ * revoked grant, a forged signature, an edited block and a dropped block must
+ * all be caught, and the pipeline must still run on a clean read.
+ */
+
+import { blockHash, readChain, verifyChain } from "../lib/ledger/chain";
+import { decryptDocument, deriveParty, encryptDocument, newDocumentKey, sha256Hex, unwrapKey, wrapKeyFor } from "../lib/ledger/crypto";
+import { ensureRegistered, grantAccess, readForAgent, revokeAccess, submitCase, tamperDocument, caseSummaries } from "../lib/ledger";
+import { getStorage } from "../lib/ledger/storage";
+import { AGENT_ID } from "../lib/ledger/parties";
+import { runGraphToEnd } from "../lib/engine/graph";
+import type { Block, GrantPayload } from "../lib/ledger/types";
+
+let passed = 0;
+let failed = 0;
+
+function ok(label: string, cond: boolean, extra = "") {
+  if (cond) {
+    passed++;
+    console.log(`  ✓ ${label}`);
+  } else {
+    failed++;
+    console.log(`  ✗ ${label}${extra ? ` — ${extra}` : ""}`);
+  }
+}
+
+async function throws(label: string, fn: () => Promise<unknown>, match: RegExp) {
+  try {
+    await fn();
+    failed++;
+    console.log(`  ✗ ${label} — it did not throw`);
+  } catch (e) {
+    const m = e instanceof Error ? e.message : String(e);
+    if (match.test(m)) {
+      passed++;
+      console.log(`  ✓ ${label}`);
+    } else {
+      failed++;
+      console.log(`  ✗ ${label} — threw the wrong error: ${m}`);
+    }
+  }
+}
+
+const NOTE = [
+  "INVESTIGATOR NOTE — Site 07 — St Mary's Hospital",
+  "Patient code: LG-2026-0001. Female, 34 years.",
+  "Reporter: Dr A. Rao, Consultant Physician, Site 07.",
+  "",
+  "Indication: urinary tract infection.",
+  "Suspect product: Nitrofurantoin 100 mg oral, twice daily.",
+  "Therapy start: 3 March 2026. Therapy stop: 11 March 2026.",
+  "",
+  "Narrative: The patient developed an itchy raised rash over the trunk on",
+  "9 March 2026, two days before the drug was stopped. She was admitted for",
+  "observation on 11 March 2026.",
+  "",
+  "Assessment: Urticaria. No rechallenge was attempted.",
+  "Outcome: recovered on 15 March 2026.",
+  "Concomitant medications: paracetamol 500 mg as needed.",
+].join("\n");
+
+const LABS = [
+  "LABORATORY REPORT — City Diagnostics Lab",
+  "Patient code: LG-2026-0001   Date of collection: 12 March 2026",
+  "",
+  "Eosinophils 8.1 % (ref 1 - 4) HIGH",
+  "Haemoglobin 12.6 g/dL (ref 12.0 - 16.0)",
+  "Platelet count 240,000 /uL (ref 150,000 - 450,000)",
+].join("\n");
+
+(async () => {
+  const storage = getStorage();
+  await storage.clear();
+
+  /* ---------------------------------------------------------------- */
+  console.log("\nCrypto primitives");
+  const a = deriveParty("passphrase-a", "st-marys");
+  const a2 = deriveParty("passphrase-a", "st-marys");
+  const b = deriveParty("passphrase-a", "city-lab");
+  ok("the same passphrase and party derive the same keys", a.signPublicKey === a2.signPublicKey);
+  ok("a different party derives different keys from the same passphrase", a.signPublicKey !== b.signPublicKey);
+  ok("signing and key-exchange keys are not the same key", a.signPublicKey !== a.boxPublicKey);
+
+  const key = newDocumentKey();
+  const blob = encryptDocument(NOTE, key);
+  ok("the ciphertext does not contain the plaintext", !blob.toString("latin1").includes("Nitrofurantoin"));
+  ok("a document round-trips through encrypt and decrypt", decryptDocument(blob, key) === NOTE);
+
+  const wrapped = wrapKeyFor(key, a.boxPublicKey);
+  ok("a wrapped key unwraps for the intended reader", unwrapKey(wrapped, a.boxPrivate).equals(key));
+  let wrongReader = false;
+  try {
+    unwrapKey(wrapped, b.boxPrivate);
+  } catch {
+    wrongReader = true;
+  }
+  ok("a wrapped key does not unwrap for anyone else", wrongReader);
+  ok("two wraps of one key differ (fresh ephemeral key each time)", wrapKeyFor(key, a.boxPublicKey).ct !== wrapped.ct);
+
+  /* ---------------------------------------------------------------- */
+  console.log("\nRegistration and submission");
+  const first = await ensureRegistered(storage);
+  ok("all four parties register on an empty ledger", first.registered.length === 4, first.registered.join(", "));
+  const second = await ensureRegistered(storage);
+  ok("registering again is a no-op", second.registered.length === 0);
+  ok("the chain verifies after registration", verifyChain(await readChain(storage)).ok);
+
+  const sub = await submitCase("st-marys", "Urticaria after nitrofurantoin", [
+    { title: "Investigator note — Site 07", kind: "physician_note", text: NOTE },
+  ]);
+  ok("a submission writes SUBMIT plus two GRANT blocks", sub.blocks === 3, `wrote ${sub.blocks}`);
+  const sub2 = await submitCase("city-lab", "Urticaria after nitrofurantoin", [
+    { title: "Laboratory report — 12 Mar 2026", kind: "lab_report", text: LABS },
+  ]);
+  ok("two submissions with the same label are separate cases", sub.ledgerCase !== sub2.ledgerCase);
+  ok("the chain still verifies after submissions", verifyChain(await readChain(storage)).ok);
+
+  const chainNow = await readChain(storage);
+  ok("no plaintext reached the chain", !JSON.stringify(chainNow).includes("Nitrofurantoin"));
+  ok("the chain records the ciphertext hash", /"cipherHash":"[0-9a-f]{64}"/.test(JSON.stringify(chainNow)));
+
+  /* ---------------------------------------------------------------- */
+  console.log("\nThe agent's read");
+  const read = await readForAgent(sub.ledgerCase);
+  ok("the agent decrypts the granted document", read.bundle.documents[0].pages[0].text.includes("Nitrofurantoin"));
+  ok("the hash check passed and is reported", read.checks.every((c) => c.hashMatched));
+  ok("an ACCESS block was written for the read", read.accessBlocks.length === 1);
+  ok("the bundle is marked as an upload with no reference answer", read.bundle.set === "upload" && !read.bundle.reference);
+
+  const beforeReads = caseSummaries(await readChain(storage)).find((c) => c.ledgerCase === sub.ledgerCase)!;
+  ok("the case summary counts the read", beforeReads.reads === 1, `counted ${beforeReads.reads}`);
+
+  console.log("\nThe pipeline runs on a ledger case unchanged");
+  const file = await runGraphToEnd(read.bundle);
+  const sourced = file.fields.filter((f) => f.status === "sourced").length;
+  ok("the graph completes on the decrypted bundle", file.trace.length >= 8, `${file.trace.length} agents ran`);
+  ok("fields were extracted from the decrypted text", sourced >= 7, `${sourced} sourced`);
+  ok("the suspect product was read through the ledger", /nitrofurantoin/i.test(file.fields.find((f) => f.key === "suspect_drug")?.value ?? ""));
+  ok("a route was chosen", file.route !== null, String(file.route));
+
+  /* ---------------------------------------------------------------- */
+  console.log("\nRevocation");
+  await revokeAccess(sub2.docIds[0], AGENT_ID, "consent withdrawn by the reporting lab");
+  await throws(
+    "a revoked case leaves the agent nothing it may read",
+    () => readForAgent(sub2.ledgerCase),
+    /no active grant/i,
+  );
+  const summaries = caseSummaries(await readChain(storage));
+  ok("the UI view shows the document as revoked", summaries.find((c) => c.ledgerCase === sub2.ledgerCase)!.revoked === 1);
+
+  await grantAccess(sub2.docIds[0], AGENT_ID);
+  const reRead = await readForAgent(sub2.ledgerCase);
+  ok("re-granting restores access (last grant or revoke wins)", reRead.bundle.documents.length === 1);
+  ok("the re-granted document still decrypts to the original text", reRead.bundle.documents[0].pages[0].text.includes("Eosinophils"));
+
+  /* ---------------------------------------------------------------- */
+  console.log("\nTampering with a stored document");
+  const t = await tamperDocument(sub.docIds[0]);
+  ok("the demo tamper function edited the stored blob", t.ok);
+  await throws(
+    "a changed blob halts the pipeline before any decryption",
+    () => readForAgent(sub.ledgerCase),
+    /no longer matches the hash recorded on the ledger\. Pipeline halted/,
+  );
+  ok("the chain itself still verifies — the blob changed, not the log", verifyChain(await readChain(storage)).ok);
+
+  /* ---------------------------------------------------------------- */
+  console.log("\nTampering with the log");
+  const good = await readChain(storage);
+
+  const edited: Block[] = JSON.parse(JSON.stringify(good));
+  (edited[5].payload as { title?: string }).title = "A different document";
+  const e1 = verifyChain(edited);
+  ok("editing a block's contents is caught", !e1.ok && /edited since it was written/.test(e1.problem!.reason), e1.problem?.reason);
+
+  const dropped = good.filter((_, i) => i !== 4);
+  const e2 = verifyChain(dropped);
+  ok("removing a block is caught", !e2.ok, e2.problem?.reason);
+
+  const reordered: Block[] = JSON.parse(JSON.stringify(good));
+  [reordered[4], reordered[5]] = [reordered[5], reordered[4]];
+  const e3 = verifyChain(reordered);
+  ok("reordering blocks is caught", !e3.ok, e3.problem?.reason);
+
+  const forged: Block[] = JSON.parse(JSON.stringify(good));
+  {
+    // A valid-looking block, correctly hashed and chained, signed by the wrong party.
+    const impostor = deriveParty("some-other-passphrase", "city-lab");
+    const base = {
+      seq: forged.length + 1,
+      at: new Date().toISOString(),
+      type: "REVOKE" as const,
+      actor: "city-lab",
+      payload: { docId: sub.docIds[0], to: AGENT_ID },
+      prevHash: forged[forged.length - 1].hash,
+    };
+    const hash = blockHash(base);
+    const { signHash } = await import("../lib/ledger/crypto");
+    forged.push({ ...base, hash, sig: signHash(hash, impostor.signPrivate) });
+  }
+  const e4 = verifyChain(forged);
+  ok("a block signed by an unregistered key is caught", !e4.ok && /not signed by the registered key/.test(e4.problem!.reason), e4.problem?.reason);
+
+  const crossOwner: Block[] = JSON.parse(JSON.stringify(good));
+  {
+    // city-lab tries to revoke the agent's access to st-marys' document.
+    const { keysFor } = await import("../lib/ledger/parties");
+    const keys = keysFor("city-lab");
+    const base = {
+      seq: crossOwner.length + 1,
+      at: new Date().toISOString(),
+      type: "REVOKE" as const,
+      actor: "city-lab",
+      payload: { docId: sub.docIds[0], to: AGENT_ID },
+      prevHash: crossOwner[crossOwner.length - 1].hash,
+    };
+    const hash = blockHash(base);
+    const { signHash } = await import("../lib/ledger/crypto");
+    crossOwner.push({ ...base, hash, sig: signHash(hash, keys.signPrivate) });
+  }
+  const e5 = verifyChain(crossOwner);
+  ok("one party cannot revoke another party's document", !e5.ok && /Only the submitting party/.test(e5.problem!.reason), e5.problem?.reason);
+
+  const reRegistered: Block[] = JSON.parse(JSON.stringify(good));
+  {
+    const { keysFor } = await import("../lib/ledger/parties");
+    const keys = keysFor("st-marys");
+    const base = {
+      seq: reRegistered.length + 1,
+      at: new Date().toISOString(),
+      type: "REGISTER" as const,
+      actor: "st-marys",
+      payload: { role: "source" as const, name: "St Mary's Hospital", signPublicKey: keys.signPublicKey, boxPublicKey: keys.boxPublicKey },
+      prevHash: reRegistered[reRegistered.length - 1].hash,
+    };
+    const hash = blockHash(base);
+    const { signHash } = await import("../lib/ledger/crypto");
+    reRegistered.push({ ...base, hash, sig: signHash(hash, keys.signPrivate) });
+  }
+  const e6 = verifyChain(reRegistered);
+  ok("a party cannot swap its keys by registering twice", !e6.ok && /more than once/.test(e6.problem!.reason), e6.problem?.reason);
+
+  /* ---------------------------------------------------------------- */
+  console.log("\nA broken log stops the agent entirely");
+  await storage.clear();
+  await ensureRegistered(storage);
+  const s3 = await submitCase("st-marys", "Chain break check", [{ title: "Note", kind: "physician_note", text: NOTE }]);
+  {
+    // Rewrite the stored log with one block edited, then ask the agent to read.
+    const blocks = await readChain(storage);
+    (blocks[5].payload as { title?: string }).title = "edited after the fact";
+    await storage.clear();
+    for (const b of blocks) await storage.appendBlock(JSON.stringify(b));
+  }
+  await throws(
+    "the agent refuses to read from a ledger that does not verify",
+    () => readForAgent(s3.ledgerCase),
+    /does not verify.*No document was read/s,
+  );
+
+  await storage.clear();
+  console.log(`\n${passed} passed, ${failed} failed`);
+  if (failed) process.exit(1);
+})();

@@ -1,5 +1,5 @@
 {
-  "at": "2026-10-27T14:52:05.083Z",
+  "at": "2026-12-09T11:20:29.659Z",
   "scores": [
     {
       "caseId": "IN-2026-0392",
@@ -179,7 +179,7 @@
       "modelCitationsRejected": 0,
       "narrativeClaims": 7,
       "narrativeUnsupported": 0,
-      "ms": 23
+      "ms": 16
     },
     {
       "caseId": "IN-2026-0417",
@@ -353,7 +353,7 @@
       "modelCitationsRejected": 0,
       "narrativeClaims": 9,
       "narrativeUnsupported": 0,
-      "ms": 5
+      "ms": 4
     },
     {
       "caseId": "IN-2026-0433",
@@ -538,6 +538,921 @@
       "ms": 2
     },
     {
+      "caseId": "IN-2026-0481",
+      "label": "Anaphylaxis to anti-snake venom",
+      "set": "core",
+      "mode": "seeded",
+      "fields": [
+        {
+          "key": "patient",
+          "label": "Identifiable patient",
+          "critical": true,
+          "expected": [
+            "SYN-318-0042"
+          ],
+          "got": "SYN-318-0042 · Male, 29 years",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "reporter",
+          "label": "Identifiable reporter",
+          "critical": true,
+          "expected": [
+            "wardha"
+          ],
+          "got": "Treating physician, Primary Health Centre, Wardha District",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "event_term",
+          "label": "Adverse event",
+          "critical": true,
+          "expected": [
+            "anaphylaxis"
+          ],
+          "got": "Anaphylaxis",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "suspect_drug",
+          "label": "Suspect product",
+          "critical": true,
+          "expected": [
+            "anti-snake venom"
+          ],
+          "got": "Polyvalent anti-snake venom",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "onset_date",
+          "label": "Onset date",
+          "critical": true,
+          "expected": "2026-05-11",
+          "got": "11 May 2026",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "seriousness",
+          "label": "Seriousness",
+          "critical": true,
+          "expected": [
+            "serious",
+            "life-threatening",
+            "hospitalisation"
+          ],
+          "got": "Serious — life-threatening, hospitalisation",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "outcome",
+          "label": "Outcome",
+          "critical": true,
+          "expected": [
+            "recovered"
+          ],
+          "got": "Recovered",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "dose",
+          "label": "Dose & route",
+          "critical": false,
+          "expected": [
+            "100 mL",
+            "intravenous"
+          ],
+          "got": "100 mL intravenous, as required",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "therapy_start",
+          "label": "Therapy start",
+          "critical": false,
+          "expected": "2026-05-11",
+          "got": "11 May 2026",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "therapy_stop",
+          "label": "Therapy stop",
+          "critical": false,
+          "expected": "2026-05-11",
+          "got": "11 May 2026",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "dechallenge",
+          "label": "Dechallenge",
+          "critical": false,
+          "expected": [
+            "positive"
+          ],
+          "got": "Positive — event abated after withdrawal",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "rechallenge",
+          "label": "Rechallenge",
+          "critical": false,
+          "expected": [
+            "not performed"
+          ],
+          "got": "Not performed",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "relevant_lab",
+          "label": "Abnormal labs",
+          "critical": false,
+          "expected": [
+            "prothrombin",
+            "22.4"
+          ],
+          "got": "Prothrombin time 22.4 s (high); INR 1.9 (high)",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "concomitant",
+          "label": "Concomitant products",
+          "critical": false,
+          "expected": [
+            "tetanus toxoid"
+          ],
+          "got": "tetanus toxoid 0.5 mL intramuscular, single dose",
+          "status": "sourced",
+          "correct": true
+        }
+      ],
+      "allCorrect": 14,
+      "allTotal": 14,
+      "critCorrect": 7,
+      "critTotal": 7,
+      "unsupported": 0,
+      "asserted": 14,
+      "gapHits": 0,
+      "gapExpected": 0,
+      "gapFalse": 0,
+      "routeOk": true,
+      "route": "draft",
+      "expectedRoute": "draft",
+      "riskOk": true,
+      "risk": "urgent",
+      "expectedRisk": "urgent",
+      "validOk": true,
+      "flagsExpected": [
+        "fatal_or_life_threatening",
+        "lab_alert"
+      ],
+      "flagsFound": [
+        "lab_alert",
+        "fatal_or_life_threatening"
+      ],
+      "modelCitationsRejected": 0,
+      "narrativeClaims": 8,
+      "narrativeUnsupported": 0,
+      "ms": 3
+    },
+    {
+      "caseId": "IN-2026-0487",
+      "label": "Lactic acidosis on metformin",
+      "set": "core",
+      "mode": "seeded",
+      "fields": [
+        {
+          "key": "patient",
+          "label": "Identifiable patient",
+          "critical": true,
+          "expected": [
+            "SYN-407-0115"
+          ],
+          "got": "SYN-407-0115 · Female, 62 years",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "reporter",
+          "label": "Identifiable reporter",
+          "critical": true,
+          "expected": [
+            "jaipur"
+          ],
+          "got": "Treating physician, Department of Medicine, Jaipur",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "event_term",
+          "label": "Adverse event",
+          "critical": true,
+          "expected": [
+            "lactic acidosis"
+          ],
+          "got": "Lactic acidosis",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "suspect_drug",
+          "label": "Suspect product",
+          "critical": true,
+          "expected": [
+            "metformin"
+          ],
+          "got": "Metformin",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "onset_date",
+          "label": "Onset date",
+          "critical": true,
+          "expected": "2026-05-21",
+          "got": "21 May 2026",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "seriousness",
+          "label": "Seriousness",
+          "critical": true,
+          "expected": [
+            "serious",
+            "hospitalisation"
+          ],
+          "got": "Serious — hospitalisation",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "outcome",
+          "label": "Outcome",
+          "critical": true,
+          "expected": [
+            "recovered"
+          ],
+          "got": "Recovered",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "dose",
+          "label": "Dose & route",
+          "critical": false,
+          "expected": [
+            "1000 mg",
+            "twice daily"
+          ],
+          "got": "1000 mg oral, twice daily",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "therapy_start",
+          "label": "Therapy start",
+          "critical": false,
+          "expected": "2023-08-14",
+          "got": "14 August 2023",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "therapy_stop",
+          "label": "Therapy stop",
+          "critical": false,
+          "expected": "2026-05-24",
+          "got": "24 May 2026",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "dechallenge",
+          "label": "Dechallenge",
+          "critical": false,
+          "expected": [
+            "positive"
+          ],
+          "got": "Positive — event abated after withdrawal",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "rechallenge",
+          "label": "Rechallenge",
+          "critical": false,
+          "expected": [
+            "not performed"
+          ],
+          "got": "Not performed",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "relevant_lab",
+          "label": "Abnormal labs",
+          "critical": false,
+          "expected": [
+            "lactate",
+            "11.4"
+          ],
+          "got": "pH 7.08 (low); Bicarbonate 8.2 mmol/L (low); Lactate 11.4 mmol/L (high); Serum creatinine 3.4 mg/dL (high); Blood urea 88 mg/dL (high); Potassium 5.4 mmol/L (high)",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "concomitant",
+          "label": "Concomitant products",
+          "critical": false,
+          "expected": [
+            "telmisartan",
+            "ayurvedic"
+          ],
+          "got": "telmisartan 40 mg oral, once daily; an unlabelled ayurvedic preparation for diabetes taken for about four months, brand and composition not known to the patient",
+          "status": "sourced",
+          "correct": true
+        }
+      ],
+      "allCorrect": 14,
+      "allTotal": 14,
+      "critCorrect": 7,
+      "critTotal": 7,
+      "unsupported": 0,
+      "asserted": 14,
+      "gapHits": 0,
+      "gapExpected": 0,
+      "gapFalse": 0,
+      "routeOk": true,
+      "route": "draft",
+      "expectedRoute": "draft",
+      "riskOk": true,
+      "risk": "urgent",
+      "expectedRisk": "urgent",
+      "validOk": true,
+      "flagsExpected": [],
+      "flagsFound": [],
+      "modelCitationsRejected": 0,
+      "narrativeClaims": 11,
+      "narrativeUnsupported": 0,
+      "ms": 1
+    },
+    {
+      "caseId": "IN-2026-0493",
+      "label": "Agranulocytosis after a methotrexate dosing error",
+      "set": "core",
+      "mode": "seeded",
+      "fields": [
+        {
+          "key": "patient",
+          "label": "Identifiable patient",
+          "critical": true,
+          "expected": [
+            "SYN-512-0238"
+          ],
+          "got": "SYN-512-0238 · Female, 47 years",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "reporter",
+          "label": "Identifiable reporter",
+          "critical": true,
+          "expected": [
+            "lucknow"
+          ],
+          "got": "Treating physician, Rheumatology Unit, Lucknow",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "event_term",
+          "label": "Adverse event",
+          "critical": true,
+          "expected": [
+            "agranulocytosis"
+          ],
+          "got": "Agranulocytosis",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "suspect_drug",
+          "label": "Suspect product",
+          "critical": true,
+          "expected": [
+            "methotrexate"
+          ],
+          "got": "Methotrexate",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "onset_date",
+          "label": "Onset date",
+          "critical": true,
+          "expected": "2026-06-01",
+          "got": "1 June 2026",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "seriousness",
+          "label": "Seriousness",
+          "critical": true,
+          "expected": [
+            "serious",
+            "hospitalisation"
+          ],
+          "got": "Serious — hospitalisation",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "outcome",
+          "label": "Outcome",
+          "critical": true,
+          "expected": [
+            "recovering"
+          ],
+          "got": "Recovering",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "dose",
+          "label": "Dose & route",
+          "critical": false,
+          "expected": [
+            "7.5 mg",
+            "once daily"
+          ],
+          "got": "7.5 mg oral, once daily",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "therapy_start",
+          "label": "Therapy start",
+          "critical": false,
+          "expected": "2026-05-18",
+          "got": "18 May 2026",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "therapy_stop",
+          "label": "Therapy stop",
+          "critical": false,
+          "expected": "2026-06-03",
+          "got": "3 June 2026",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "dechallenge",
+          "label": "Dechallenge",
+          "critical": false,
+          "expected": [
+            "positive"
+          ],
+          "got": "Positive — event abated after withdrawal",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "rechallenge",
+          "label": "Rechallenge",
+          "critical": false,
+          "expected": [
+            "not performed"
+          ],
+          "got": "Not performed",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "relevant_lab",
+          "label": "Abnormal labs",
+          "critical": false,
+          "expected": [
+            "neutrophils",
+            "180"
+          ],
+          "got": "Haemoglobin 9.4 g/dL (low); Total WBC count 1,100 /uL (low), ≈1.1 x 10^9/L; Neutrophils 180 /uL (low); Platelet count 38,000 /uL (low), ≈38 x 10^9/L; ALT (SGPT) 46 U/L (high)",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "concomitant",
+          "label": "Concomitant products",
+          "critical": false,
+          "expected": [
+            "folic acid"
+          ],
+          "got": "folic acid 5 mg oral, once daily",
+          "status": "sourced",
+          "correct": true
+        }
+      ],
+      "allCorrect": 14,
+      "allTotal": 14,
+      "critCorrect": 7,
+      "critTotal": 7,
+      "unsupported": 0,
+      "asserted": 14,
+      "gapHits": 0,
+      "gapExpected": 0,
+      "gapFalse": 0,
+      "routeOk": true,
+      "route": "draft",
+      "expectedRoute": "draft",
+      "riskOk": true,
+      "risk": "urgent",
+      "expectedRisk": "urgent",
+      "validOk": true,
+      "flagsExpected": [
+        "severe_thrombocytopenia"
+      ],
+      "flagsFound": [
+        "severe_thrombocytopenia"
+      ],
+      "modelCitationsRejected": 0,
+      "narrativeClaims": 15,
+      "narrativeUnsupported": 0,
+      "ms": 2
+    },
+    {
+      "caseId": "IN-2026-0499",
+      "label": "Acute kidney injury on amphotericin B",
+      "set": "core",
+      "mode": "seeded",
+      "fields": [
+        {
+          "key": "patient",
+          "label": "Identifiable patient",
+          "critical": true,
+          "expected": [
+            "SYN-620-0471"
+          ],
+          "got": "SYN-620-0471 · Male, 54 years",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "reporter",
+          "label": "Identifiable reporter",
+          "critical": true,
+          "expected": [
+            "ahmedabad"
+          ],
+          "got": "Treating physician, Infectious Diseases Unit, Ahmedabad",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "event_term",
+          "label": "Adverse event",
+          "critical": true,
+          "expected": [
+            "acute kidney injury"
+          ],
+          "got": "Acute kidney injury",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "suspect_drug",
+          "label": "Suspect product",
+          "critical": true,
+          "expected": [
+            "amphotericin"
+          ],
+          "got": "Amphotericin B deoxycholate",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "onset_date",
+          "label": "Onset date",
+          "critical": true,
+          "expected": "2026-06-14",
+          "got": "14 June 2026",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "seriousness",
+          "label": "Seriousness",
+          "critical": true,
+          "expected": [
+            "serious",
+            "hospitalisation"
+          ],
+          "got": "Serious — hospitalisation",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "outcome",
+          "label": "Outcome",
+          "critical": true,
+          "expected": [
+            "recovering"
+          ],
+          "got": "Recovering",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "dose",
+          "label": "Dose & route",
+          "critical": false,
+          "expected": [
+            "50 mg",
+            "intravenous"
+          ],
+          "got": "50 mg intravenous, once daily",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "therapy_start",
+          "label": "Therapy start",
+          "critical": false,
+          "expected": "2026-06-02",
+          "got": "2 June 2026",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "therapy_stop",
+          "label": "Therapy stop",
+          "critical": false,
+          "expected": "2026-06-16",
+          "got": "16 June 2026",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "dechallenge",
+          "label": "Dechallenge",
+          "critical": false,
+          "expected": [
+            "positive"
+          ],
+          "got": "Positive — event abated after withdrawal",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "rechallenge",
+          "label": "Rechallenge",
+          "critical": false,
+          "expected": [
+            "not performed"
+          ],
+          "got": "Not performed",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "relevant_lab",
+          "label": "Abnormal labs",
+          "critical": false,
+          "expected": [
+            "creatinine",
+            "2.8"
+          ],
+          "got": "Serum creatinine 2.8 mg/dL (high); Blood urea 74 mg/dL (high); Potassium 2.9 mmol/L (low); Magnesium 1.3 mg/dL (low); Haemoglobin 10.6 g/dL (low)",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "concomitant",
+          "label": "Concomitant products",
+          "critical": false,
+          "expected": [
+            "insulin glargine"
+          ],
+          "got": "insulin glargine 18 units subcutaneous, once daily; posaconazole 300 mg oral, once daily from 16 June 2026",
+          "status": "sourced",
+          "correct": true
+        }
+      ],
+      "allCorrect": 14,
+      "allTotal": 14,
+      "critCorrect": 7,
+      "critTotal": 7,
+      "unsupported": 0,
+      "asserted": 14,
+      "gapHits": 0,
+      "gapExpected": 0,
+      "gapFalse": 0,
+      "routeOk": true,
+      "route": "draft",
+      "expectedRoute": "draft",
+      "riskOk": true,
+      "risk": "urgent",
+      "expectedRisk": "urgent",
+      "validOk": true,
+      "flagsExpected": [],
+      "flagsFound": [],
+      "modelCitationsRejected": 0,
+      "narrativeClaims": 14,
+      "narrativeUnsupported": 0,
+      "ms": 2
+    },
+    {
+      "caseId": "IN-2026-0505",
+      "label": "QT prolongation on azithromycin",
+      "set": "core",
+      "mode": "seeded",
+      "fields": [
+        {
+          "key": "patient",
+          "label": "Identifiable patient",
+          "critical": true,
+          "expected": [
+            "SYN-714-0356"
+          ],
+          "got": "SYN-714-0356 · Female, 38 years",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "reporter",
+          "label": "Identifiable reporter",
+          "critical": true,
+          "expected": [
+            "chennai"
+          ],
+          "got": "Treating physician, General Medicine OPD, Chennai",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "event_term",
+          "label": "Adverse event",
+          "critical": true,
+          "expected": [
+            "qt prolongation"
+          ],
+          "got": "QT prolongation",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "suspect_drug",
+          "label": "Suspect product",
+          "critical": true,
+          "expected": [
+            "azithromycin"
+          ],
+          "got": "Azithromycin",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "onset_date",
+          "label": "Onset date",
+          "critical": true,
+          "expected": "2026-07-01",
+          "got": "1 July 2026",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "seriousness",
+          "label": "Seriousness",
+          "critical": true,
+          "expected": [
+            "non-serious"
+          ],
+          "got": "Non-serious",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "outcome",
+          "label": "Outcome",
+          "critical": true,
+          "expected": [
+            "recovered"
+          ],
+          "got": "Recovered",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "dose",
+          "label": "Dose & route",
+          "critical": false,
+          "expected": [
+            "500 mg",
+            "once daily"
+          ],
+          "got": "500 mg oral, once daily",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "therapy_start",
+          "label": "Therapy start",
+          "critical": false,
+          "expected": "2026-06-28",
+          "got": "28 June 2026",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "therapy_stop",
+          "label": "Therapy stop",
+          "critical": false,
+          "expected": "2026-07-01",
+          "got": "1 July 2026",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "dechallenge",
+          "label": "Dechallenge",
+          "critical": false,
+          "expected": [
+            "positive"
+          ],
+          "got": "Positive — event abated after withdrawal",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "rechallenge",
+          "label": "Rechallenge",
+          "critical": false,
+          "expected": [
+            "not performed"
+          ],
+          "got": "Not performed",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "relevant_lab",
+          "label": "Abnormal labs",
+          "critical": false,
+          "expected": [
+            "no abnormal values"
+          ],
+          "got": "No abnormal values in the supplied reports",
+          "status": "sourced",
+          "correct": true
+        },
+        {
+          "key": "concomitant",
+          "label": "Concomitant products",
+          "critical": false,
+          "expected": [
+            "none"
+          ],
+          "got": "None",
+          "status": "sourced",
+          "correct": true
+        }
+      ],
+      "allCorrect": 14,
+      "allTotal": 14,
+      "critCorrect": 7,
+      "critTotal": 7,
+      "unsupported": 0,
+      "asserted": 14,
+      "gapHits": 0,
+      "gapExpected": 0,
+      "gapFalse": 0,
+      "routeOk": true,
+      "route": "draft",
+      "expectedRoute": "draft",
+      "riskOk": true,
+      "risk": "routine",
+      "expectedRisk": "routine",
+      "validOk": true,
+      "flagsExpected": [],
+      "flagsFound": [],
+      "modelCitationsRejected": 0,
+      "narrativeClaims": 7,
+      "narrativeUnsupported": 0,
+      "ms": 2
+    },
+    {
       "caseId": "IN-2026-0451",
       "label": "Fatal SJS/TEN after carbamazepine",
       "set": "stress",
@@ -718,7 +1633,7 @@
       "modelCitationsRejected": 0,
       "narrativeClaims": 9,
       "narrativeUnsupported": 0,
-      "ms": 3
+      "ms": 2
     },
     {
       "caseId": "IN-2026-0458",
@@ -905,7 +1820,7 @@
       "modelCitationsRejected": 0,
       "narrativeClaims": 12,
       "narrativeUnsupported": 0,
-      "ms": 5
+      "ms": 2
     },
     {
       "caseId": "IN-2026-0462",
@@ -1087,7 +2002,7 @@
       "modelCitationsRejected": 0,
       "narrativeClaims": 9,
       "narrativeUnsupported": 0,
-      "ms": 3
+      "ms": 2
     },
     {
       "caseId": "IN-2026-0417-FU1",
@@ -1261,7 +2176,7 @@
       "modelCitationsRejected": 0,
       "narrativeClaims": 3,
       "narrativeUnsupported": 0,
-      "ms": 2
+      "ms": 1
     },
     {
       "caseId": "IN-2026-0470",
@@ -1432,24 +2347,24 @@
       "modelCitationsRejected": 0,
       "narrativeClaims": 0,
       "narrativeUnsupported": 0,
-      "ms": 3
+      "ms": 1
     }
   ],
   "totals": {
-    "cases": 8,
-    "allCorrect": 112,
-    "allTotal": 112,
-    "critCorrect": 56,
-    "critTotal": 56,
+    "cases": 13,
+    "allCorrect": 182,
+    "allTotal": 182,
+    "critCorrect": 91,
+    "critTotal": 91,
     "unsupported": 0,
-    "asserted": 83,
+    "asserted": 153,
     "gapHits": 29,
     "gapExpected": 29,
     "gapFalse": 0,
-    "routeOk": 8,
-    "riskOk": 8,
-    "validOk": 8,
-    "flagsHit": 10,
-    "flagsExpected": 10
+    "routeOk": 13,
+    "riskOk": 13,
+    "validOk": 13,
+    "flagsHit": 13,
+    "flagsExpected": 13
   }
 }
