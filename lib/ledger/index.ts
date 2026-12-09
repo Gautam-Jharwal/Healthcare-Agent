@@ -12,8 +12,8 @@
 import { randomBytes } from "node:crypto";
 import type { CaseBundle, CaseDocument, DocKind } from "../cases";
 import { accessFor, makeBlock, partiesOf, verifyChain } from "./chain";
-import { agreedChain, commit, networkStatus } from "./consensus";
-import { NODES, QUORUM } from "./nodes";
+import { agreedChain, commit, endorsementsValid, networkStatus } from "./consensus";
+import { NODES, QUORUM, nodeDef } from "./nodes";
 import {
   decryptDocument,
   encryptDocument,
@@ -622,6 +622,9 @@ export interface LedgerState {
     prevHash: string;
     sig: string;
     summary: string;
+    /** Which nodes signed off on this entry, and whether those signatures check out. */
+    endorsedBy: string[];
+    endorsementsOk: boolean;
   }[];
 }
 
@@ -697,6 +700,8 @@ export async function ledgerState(storage: LedgerStorage = getStorage()): Promis
       prevHash: b.prevHash,
       sig: b.sig,
       summary: describe(b, nameOf),
+      endorsedBy: (b.endorsements ?? []).map((e) => nodeDef(e.node)?.name ?? e.node),
+      endorsementsOk: endorsementsValid(b).ok,
     })),
   };
 }

@@ -588,3 +588,7 @@ code.fp { font-family: var(--font-quote); font-size: 11.5px; color: var(--ink-2)
 .nc-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--ink-3); }
 .node-card .row.tight { margin-top: 3px; }
 .node-card .btn.sm { padding: 1px 6px; font-size: 11px; }
+.lf-endorse { display: flex; align-items: baseline; gap: 6px; font-size: 10.5px; margin-top: 1px;
+  padding-top: 3px; border-top: 1px dashed var(--rule); color: var(--sourced); }
+.lf-endorse.no { color: var(--conflict); }
+.lf-endorse .lf-nodes { color: var(--ink-3); margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

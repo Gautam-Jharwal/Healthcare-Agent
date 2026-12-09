@@ -10,7 +10,7 @@ import type { DocumentInspection } from "@/lib/ledger";
 
 type Inspection = DocumentInspection;
 type PartyView = { id: string; name: string; role: string; about: string; signFingerprint: string; boxFingerprint: string; registered: boolean };
-type BlockView = { seq: number; at: string; type: string; actor: string; actorName: string; hash: string; prevHash: string; sig: string; summary: string };
+type BlockView = { seq: number; at: string; type: string; actor: string; actorName: string; hash: string; prevHash: string; sig: string; summary: string; endorsedBy: string[]; endorsementsOk: boolean };
 type LinkView = { partyId: string; name: string; about: string; token: string; path: string };
 type State = {
   disclaimer: string;
@@ -708,7 +708,14 @@ export default function LedgerPage() {
                 <div className="lf-sum">{b.summary}</div>
                 <div className="lf-hash">
                   <code className="fp" title={b.prevHash}>←{short(b.prevHash)}</code>
-                  <code className="fp" title={`${b.hash}\n\nsignature: ${b.sig}`}>{short(b.hash)}</code>
+                  <code className="fp" title={`${b.hash}\n\nsigned by ${b.actorName}: ${b.sig}`}>{short(b.hash)}</code>
+                </div>
+                <div
+                  className={`lf-endorse ${b.endorsementsOk ? "ok" : "no"}`}
+                  title={b.endorsedBy.length ? `Validated and signed by: ${b.endorsedBy.join(", ")}` : "No node signed this entry"}
+                >
+                  {b.endorsementsOk ? "✓" : "✗"} endorsed by {b.endorsedBy.length}/{net?.nodes.length ?? 4}
+                  {b.endorsedBy.length > 0 && <span className="lf-nodes">{b.endorsedBy.join(" · ")}</span>}
                 </div>
               </li>
             ))}
