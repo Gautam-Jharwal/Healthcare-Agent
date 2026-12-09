@@ -539,3 +539,17 @@ code.fp { font-family: var(--font-quote); font-size: 11.5px; color: var(--ink-2)
 .clearnote { font-style: normal; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; color: var(--gap);
   background: var(--gap-bg); border-radius: 999px; padding: 1px 7px; margin-left: 6px; }
 .clearnote.enc { color: var(--sourced); background: var(--sourced-bg); }
+
+.title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.about-btn { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.status-strip { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 2px; }
+.about-panel { position: relative; border: 1px solid var(--rule); border-left: 3px solid var(--accent);
+  border-radius: var(--r-md); background: var(--panel); padding: 14px 16px; margin: 14px 0 4px; max-width: 80ch; }
+.about-panel h3 { font-size: 13px; font-weight: 700; color: var(--ink-2); margin: 14px 0 3px; }
+.about-panel h3:first-of-type { margin-top: 0; }
+.about-panel p { font-size: 13.5px; color: var(--ink); margin: 0; }
+.about-panel ul { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13.5px; color: var(--ink); }
+.about-close { position: absolute; top: 6px; right: 8px; border: 0; background: transparent; cursor: pointer;
+  font-size: 20px; line-height: 1; color: var(--ink-3); padding: 2px 6px; border-radius: 6px; }
+.about-close:hover { color: var(--ink); background: var(--paper); }
+.warn-line { color: var(--ink-2); border-left: 2px solid var(--gap); padding: 2px 0 2px 9px; margin: 0 0 10px; max-width: 80ch; }

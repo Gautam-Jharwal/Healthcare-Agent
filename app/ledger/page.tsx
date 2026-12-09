@@ -206,6 +206,7 @@ export default function LedgerPage() {
   const [inspectId, setInspectId] = useState<string | null>(null);
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [inspectBusy, setInspectBusy] = useState(false);
+  const [about, setAbout] = useState(false);
   const [origin, setOrigin] = useState("");
   useEffect(() => { try { setOrigin(window.location.origin); } catch {} }, []);
 
@@ -286,27 +287,90 @@ export default function LedgerPage() {
     <>
       <Header current="ledger" />
       <main className="page-wrap">
-        <h1 className="page-title">Shared document ledger</h1>
-        <p className="lede">
-          Instead of a person uploading files, each party submits its own documents here. A document is encrypted under its own key before it is
-          stored, and the log records only the hash of the ciphertext — never the text. The agent reads a case only when the submitting party has
-          granted it a key, the stored bytes still match the hash on the log, and the whole log verifies. Every read writes an entry of its own.
-        </p>
-
-        <div className="note-box">
-          <b>Single-node demo ledger: tamper-evident, not decentralised.</b> One process appends to one log. There is no peer network, no consensus
-          and no second copy held by anyone else, so whoever controls the store could still delete the last few entries and nobody here would know.
-          What this does catch is a change to an entry that is already written, or to a stored document, because every later hash depends on it.
-          This is not a blockchain network and nothing here is immutable.
+        <div className="title-row">
+          <h1 className="page-title">Shared document ledger</h1>
+          <button className="btn sm about-btn" onClick={() => setAbout((a) => !a)} aria-expanded={about}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+              <circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 7.6v.4" strokeLinecap="round" />
+            </svg>
+            About this page
+          </button>
         </div>
 
-        {defaultKeys && (
-          <div className="note-box" style={{ borderColor: "var(--conflict)" }}>
-            <b>Published demo keys are in use.</b>{" "}
-            {state?.passphrases.sourcesUsingDefault && <>The sources&apos; passphrase is the default in the repository ({<code>SURE_DEMO_PASSPHRASE</code>} is unset). </>}
-            {state?.passphrases.agentUsingDefault && <>The agent&apos;s passphrase is the default too ({<code>SURE_AGENT_PASSPHRASE</code>} is unset). </>}
-            Anyone reading the source can derive these keys and sign in a party&apos;s name, so the signatures prove nothing until real passphrases
-            are set in the deployment environment.
+        <p className="lede">
+          Each party submits its own documents here instead of one person uploading files. The agent reads a case only when the submitting party
+          granted it a key, the stored bytes still match the log, and the whole log verifies.
+        </p>
+
+        <div className="status-strip">
+          <span className="chip st-info" title="One process appends to one log. Open About for what that does and does not prove.">tamper-evident, not decentralised</span>
+          {defaultKeys && <span className="chip st-conflict" title="Keys are derived from passphrases published in the repository">demo keys in use</span>}
+          {state && state.storage.kind !== "upstash" && <span className="chip st-gap" title="Blocks live in this instance's memory and are lost on restart">in-memory store</span>}
+          {state?.linksGuessable && <span className="chip st-gap" title="Submission links are derived from a published passphrase">public submission links</span>}
+        </div>
+
+        {about && (
+          <div className="about-panel">
+            <button className="about-close" onClick={() => setAbout(false)} aria-label="Close">×</button>
+
+            <h3>What this page is</h3>
+            <p>
+              A document is encrypted under its own key before it is stored, and the log records only the hash of the ciphertext — never the text.
+              Each read by the agent writes an entry of its own, so a read cannot happen without leaving a trace.
+            </p>
+
+            <h3>Single-node demo ledger: tamper-evident, not decentralised</h3>
+            <p>
+              One process appends to one log. There is no peer network, no consensus and no second copy held by anyone else, so whoever controls
+              the store could still delete the last few entries and nobody here would know. What this does catch is a change to an entry that is
+              already written, or to a stored document, because every later hash depends on it. This is not a blockchain network and nothing here
+              is immutable.
+            </p>
+
+            {defaultKeys && (
+              <>
+                <h3>Published demo keys are in use</h3>
+                <p>
+                  {state?.passphrases.sourcesUsingDefault && <>The sources&apos; passphrase is the default in the repository (<code>SURE_DEMO_PASSPHRASE</code> is unset). </>}
+                  {state?.passphrases.agentUsingDefault && <>The agent&apos;s passphrase is the default too (<code>SURE_AGENT_PASSPHRASE</code> is unset). </>}
+                  Anyone reading the source can derive these keys and sign in a party&apos;s name, so the signatures prove nothing until real
+                  passphrases are set in the deployment environment.
+                </p>
+              </>
+            )}
+
+            {state && state.storage.kind !== "upstash" && (
+              <>
+                <h3>The store resets</h3>
+                <p>{state.storage.note} A submission made from another device may not reach this one.</p>
+              </>
+            )}
+
+            <h3>What it proves</h3>
+            <ul>
+              <li><b>No entry was edited after it was written.</b> Each entry&apos;s hash covers its contents and the hash before it, so changing one breaks every hash after it.</li>
+              <li><b>Who wrote each entry.</b> Every entry is signed by the key that party registered, so one party cannot write in another&apos;s name — and only the party that submitted a document can grant or revoke access to it.</li>
+              <li><b>The agent read what was submitted.</b> The stored bytes are re-hashed and compared with the log before anything is decrypted. One altered byte stops the run.</li>
+            </ul>
+
+            <h3>What it does not prove</h3>
+            <ul>
+              <li><b>That the log is complete.</b> One writer with access to the store could drop the most recent entries. Catching that needs a copy held by someone else — the part a distributed ledger adds and this demo does not have.</li>
+              <li><b>Privacy from the operator.</b> Keys derive from passphrases in this deployment&apos;s environment, so whoever controls the environment can derive them. Real separation needs each party to hold its own key.</li>
+              <li><b>That a submitted document is true.</b> It shows provenance and integrity, not accuracy.</li>
+            </ul>
+
+            <h3>What is not encrypted</h3>
+            <p>
+              The case label, document title, type and size sit on the log in the clear, so the ledger can be browsed at all. Only the document
+              body is encrypted.
+            </p>
+
+            <h3>No clinical judgement changed</h3>
+            <p>
+              The ledger decides which documents reach the pipeline. Everything after that — extraction, seriousness, routing, the reviewer gate —
+              is unchanged.
+            </p>
           </div>
         )}
 
@@ -385,11 +449,10 @@ export default function LedgerPage() {
             ledger. They get a receipt showing the fingerprint their document was recorded under; the document itself is encrypted on arrival and
             appears here for you to select and run.
           </p>
-          <div className="note-box">
-            <b>A link is the whole credential.</b> Anyone holding it can submit in that party&apos;s name, and so can anyone they forward it to.
-            That is what stands in for a login here — authentication is the part this demo does not have.
-            {state?.linksGuessable && <> These links are derived from a passphrase published in the source, so treat them as public until <code>SURE_LINK_SECRET</code> is set.</>}
-          </div>
+          <p className="small warn-line">
+            <b>A link is the whole credential</b> — anyone holding it, or forwarded it, can submit as that party. Authentication is the part this
+            demo does not have.
+          </p>
           <div className="matrix-wrap">
             <table className="matrix ledger-table">
               <thead>
@@ -678,18 +741,6 @@ export default function LedgerPage() {
           </p>
         </section>
 
-        {/* ---------------------------------------------------------- honesty */}
-        <section style={{ marginTop: 32, maxWidth: "75ch" }}>
-          <h2 style={{ fontSize: 20, marginBottom: 8 }}>What this proves, and what it does not</h2>
-          <ul style={{ paddingLeft: 18, display: "grid", gap: 6, color: "var(--ink-2)" }}>
-            <li><b>It proves no entry was edited after it was written.</b> Each entry&apos;s hash covers its contents and the hash before it, so changing one breaks every hash after it.</li>
-            <li><b>It proves who wrote each entry.</b> Every entry is signed by the key the party registered, so one party cannot write in another&apos;s name — and only the party that submitted a document can grant or revoke access to it.</li>
-            <li><b>It proves the agent read what was submitted.</b> The stored bytes are re-hashed and compared with the log before anything is decrypted. A single altered byte stops the run.</li>
-            <li><b>It does not prove the log is complete.</b> One writer with access to the store could drop the most recent entries. Catching that needs a copy held by someone else, which is the part a distributed ledger adds and this demo does not have.</li>
-            <li><b>It does not make the data private from the operator.</b> Keys are derived from passphrases held in this deployment&apos;s environment, so whoever controls the environment can derive them. Real separation needs each party to hold its own key, which is a key-management problem, not a ledger one.</li>
-            <li><b>No clinical judgement changes.</b> The ledger decides which documents reach the pipeline. Everything after that — extraction, seriousness, routing, the reviewer gate — is unchanged.</li>
-          </ul>
-        </section>
       </main>
     </>
   );
