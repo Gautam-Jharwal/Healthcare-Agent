@@ -1,9 +1,19 @@
 # Shared document ledger
 
-**Single-node demo ledger: tamper-evident, not decentralised.**
-It is not a blockchain network, nothing in it is immutable, and no part of it has
-been reviewed by a security engineer. It is a demonstration of a document-sharing
-pattern, built with Node's own `crypto` and no new dependencies.
+**A permissioned network of four validating nodes, all operated by one deployment.**
+
+What is real: each node keeps its own copy of the log, validates every proposed
+block independently against the full rule set, and signs it. A block commits only
+when a quorum (3 of 4) has signed, and those signatures travel inside the block so
+anyone can re-check the quorum later. One node going wrong — altered, truncated,
+stale or offline — is detected and survived.
+
+What is not: this deployment operates all four nodes. Separate copies in one
+operator's storage are not four independent organisations, so a determined
+operator could rewrite all four together. Independence is operational, not a
+property of the code; it arrives when each stakeholder runs its own node. Nothing
+here has been reviewed by a security engineer, and it is built with Node's own
+`crypto` and no new dependencies.
 
 ## Why it is here
 
@@ -75,6 +85,40 @@ how" with this ledger's real values, not an illustration:
 
 Revoke a key and reopen the panel: step 2 goes red and says who withheld it.
 Alter the stored bytes and step 3 goes red with both hashes side by side.
+
+## Consensus
+
+The flow follows Hyperledger Fabric's shape — **propose, endorse, commit**:
+
+1. A proposer builds a block on the head the network agrees on.
+2. Every node is asked to endorse. Each validates **against its own copy**: does
+   it link to my head, is it signed by the party it claims, is that party allowed
+   to do this. A node that disagrees refuses and says why.
+3. With **3 of 4** endorsements the block commits, carrying those signatures,
+   to every node that endorsed it.
+4. With fewer, nothing is written anywhere. A minority cannot commit.
+
+`QUORUM = 3` of 4 is the classic 2f+1 with f=1: the network keeps working while
+one node is offline, stale or actively wrong, and stops rather than committing
+something only a minority accepts.
+
+A node that refuses is **left behind rather than overwritten** — silently
+overwriting it would defeat the point of keeping separate copies. It shows as
+*behind* or *altered* in the network panel and can be repaired from the agreed
+history.
+
+Reads go through `agreedChain()`, which refuses unless a quorum of nodes is
+healthy and on the same head, so a single altered node cannot feed the agent a
+doctored history.
+
+### What the demo controls show
+
+| Control | What happens |
+|---|---|
+| **Take offline** | Commits still succeed at 3 of 4; the node falls behind visibly. Take a second offline and nothing commits or reads. |
+| **Alter copy** | Edits an entry below that node's head. Its head still matches everyone else's — so comparing heads alone would miss it — but the node re-verifies its whole copy and reports the broken hash. |
+| **Drop entries** | Deletes that node's two most recent entries. **This is the attack a single log cannot catch**, and the other three hold them. |
+| **Repair** | Copies the agreed history back over the node. |
 
 ## The log
 

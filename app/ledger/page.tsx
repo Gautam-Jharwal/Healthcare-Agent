@@ -17,6 +17,10 @@ type State = {
   storage: { kind: string; note: string };
   passphrases: { sourcesUsingDefault: boolean; agentUsingDefault: boolean };
   chain: { ok: boolean; blocks: number; problem: { seq: number | null; reason: string } | null };
+  network: {
+    nodes: { id: string; name: string; operator: string; about: string; online: boolean; height: number; head: string; chainOk: boolean; problem: string | null; agreesWithMajority: boolean }[];
+    quorum: number; majorityHead: string | null; majorityCount: number; height: number; healthy: number; canCommit: boolean; diverged: string[];
+  };
   integrity: { checked: number; mismatched: string[] };
   parties: PartyView[];
   cases: LedgerCaseSummary[];
@@ -253,8 +257,8 @@ export default function LedgerPage() {
   const flow = useMemo(
     () =>
       flowFromLedger({
-        chainOk: state?.chain.ok ?? true,
-        submissions: allDocs.length,
+        chainOk: (state?.chain.ok ?? true) && (state?.network.canCommit ?? true),
+        submissions: state?.network.canCommit === false ? 1 : allDocs.length,
         reads: (state?.cases ?? []).reduce((n, c) => n + c.reads, 0),
         tampered: state?.integrity.mismatched.length ?? 0,
         revoked: allDocs.filter((d) => d.agentAccess === "revoked").length,
@@ -265,16 +269,84 @@ export default function LedgerPage() {
   const sources = (state?.parties ?? []).filter((p) => p.role === "source");
   const defaultKeys = state?.passphrases.sourcesUsingDefault || state?.passphrases.agentUsingDefault;
   const tampered = state?.integrity.mismatched ?? [];
+  const net = state?.network;
 
   return (
     <>
       <Header current="ledger" />
-      <LedgerFlow states={flow.states} outcome={flow.outcome} revoked={allDocs.some((d) => d.agentAccess === "revoked")} caption="How a document reaches the agents" />
+      <LedgerFlow
+        states={flow.states}
+        outcome={flow.outcome}
+        revoked={allDocs.some((d) => d.agentAccess === "revoked")}
+        haltReason={net && !net.canCommit ? "no quorum" : tampered.length ? "bytes changed" : undefined}
+        caption="How a document reaches the agents"
+      />
 
       <main className={`bench${partiesHidden ? " cases-hidden" : ""}${logHidden ? " trace-hidden" : ""}`}>
         {/* -------------------------------------------- left: parties & links */}
-        <section className="col-left" aria-label="Parties">
+        <section className="col-left" aria-label="Network and parties">
           <div className="col-head">
+            <h2>Network</h2>
+            <span className="col-head-actions">
+              <span className={`chip ${net?.canCommit ? "st-sourced" : "st-conflict"}`}>
+                {net ? `${net.healthy}/${net.nodes.length} healthy` : "—"}
+              </span>
+            </span>
+          </div>
+          <p className="small muted">
+            Each node keeps its own copy and validates independently. A block commits only once {net?.quorum ?? 3} of {net?.nodes.length ?? 4} have
+            signed it, and their signatures travel inside the block.
+          </p>
+          {net && !net.canCommit && (
+            <p className="small" style={{ color: "var(--conflict)" }}>
+              <b>No quorum.</b> Nothing can be written or read until {net.quorum} nodes are healthy and on the same head.
+            </p>
+          )}
+
+          {(net?.nodes ?? []).map((n) => {
+            const state = !n.online ? "offline" : !n.chainOk ? "altered" : !n.agreesWithMajority ? "behind" : "in sync";
+            const cls = !n.online ? "st-gap" : !n.chainOk ? "st-conflict" : !n.agreesWithMajority ? "st-gap" : "st-sourced";
+            return (
+              <div className={`node-card${state === "in sync" ? "" : " bad"}`} key={n.id}>
+                <div className="pc-top">
+                  <b>{n.name}</b>
+                  <span className={`chip ${cls}`}>{state}</span>
+                </div>
+                <div className="small muted">{n.operator}</div>
+                <div className="nc-meta">
+                  <span>{n.height} entries</span>
+                  <code className="fp" title={n.head}>{short(n.head)}</code>
+                </div>
+                {n.problem && <div className="small" style={{ color: "var(--conflict)" }}>{n.problem}</div>}
+                <div className="row tight">
+                  <button className="btn sm ghost" disabled={busy !== null}
+                    onClick={() => act("node", { action: "node", nodeId: n.id, op: n.online ? "offline" : "online" }, (j) => setMsg(String(j.note)))}>
+                    {n.online ? "Take offline" : "Bring online"}
+                  </button>
+                  <button className="btn sm ghost" disabled={busy !== null} title="Demo only: edits an entry in this node's copy"
+                    onClick={() => act("node", { action: "node", nodeId: n.id, op: "corrupt" }, (j) => setMsg(String(j.note)))}>
+                    Alter copy
+                  </button>
+                  <button className="btn sm ghost" disabled={busy !== null} title="Demo only: deletes this node's two most recent entries"
+                    onClick={() => act("node", { action: "node", nodeId: n.id, op: "truncate" }, (j) => setMsg(String(j.note)))}>
+                    Drop entries
+                  </button>
+                  {(!n.chainOk || !n.agreesWithMajority) && n.online && (
+                    <button className="btn sm" disabled={busy !== null}
+                      onClick={() => act("node", { action: "node", nodeId: n.id, op: "repair" }, (j) => setMsg(String(j.note)))}>
+                      Repair
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          <p className="small warn-line">
+            <b>One operator runs all four nodes.</b> Separate copies catch one bad node, not one bad operator. Real independence arrives when each
+            stakeholder runs its own.
+          </p>
+
+          <div className="col-head" style={{ marginTop: 6 }}>
             <h2>Parties</h2>
             <span className="col-head-actions">
               <button className="btn sm ghost" onClick={() => setPartiesHidden(true)}>Hide</button>
@@ -335,7 +407,8 @@ export default function LedgerPage() {
             <div>
               <h1 className="page-title" style={{ marginBottom: 2 }}>Shared document ledger</h1>
               <div className="status-strip">
-                <span className="chip st-info" title="One process appends to one log. Open About for what that does and does not prove.">tamper-evident, not decentralised</span>
+                <span className="chip st-info" title="Four nodes, quorum commit — but all run by this deployment. Open About.">permissioned network, one operator</span>
+                {net && <span className={`chip ${net.canCommit ? "st-sourced" : "st-conflict"}`} title={`A block needs ${net.quorum} of ${net.nodes.length} node signatures`}>{net.healthy}/{net.nodes.length} nodes healthy</span>}
                 {defaultKeys && <span className="chip st-conflict" title="Keys derive from passphrases published in the repository">demo keys in use</span>}
                 {state && state.storage.kind !== "upstash" && <span className="chip st-gap" title="Blocks live in this instance's memory and are lost on restart">in-memory store</span>}
                 {tampered.length > 0 && <span className="chip st-conflict" title="The stored bytes no longer match the hash on the log">{tampered.length === 1 ? "1 document altered" : `${tampered.length} documents altered`}</span>}
@@ -357,12 +430,18 @@ export default function LedgerPage() {
                 Each party submits its own documents instead of one person uploading files. A document is encrypted under its own key before it is
                 stored, and the log records only the hash of the ciphertext — never the text. Every read by the agent writes an entry of its own.
               </p>
-              <h3>Single-node demo ledger: tamper-evident, not decentralised</h3>
+              <h3>A permissioned network, with one operator</h3>
               <p>
-                One process appends to one log. There is no peer network, no consensus and no second copy held by anyone else, so whoever controls
-                the store could still delete the last few entries and nobody here would know. What this does catch is a change to an entry that is
-                already written, or to a stored document, because every later hash depends on it. This is not a blockchain network and nothing
-                here is immutable.
+                Four nodes each keep their own copy of the log and validate every proposed block independently against the full rule set. A block
+                commits only when {net?.quorum ?? 3} of {net?.nodes.length ?? 4} have signed it, and those signatures are stored inside the block,
+                so anyone can re-check the quorum later without trusting whoever served it. One node going wrong — altered, stale, offline or
+                lying — is caught and survived rather than believed.
+              </p>
+              <p style={{ marginTop: 6 }}>
+                <b>What is still simulated:</b> this deployment operates all four nodes. Separate copies in one operator&apos;s storage are not
+                four independent organisations, so a determined operator could rewrite all four together. Independence is operational, not a
+                property of the code — it arrives when St Mary&apos;s and the lab each run a node on their own infrastructure, which this design
+                supports and this demo does not do.
               </p>
               {defaultKeys && (
                 <>
@@ -386,10 +465,11 @@ export default function LedgerPage() {
                 <li><b>No entry was edited after it was written.</b> Each entry&apos;s hash covers its contents and the hash before it.</li>
                 <li><b>Who wrote each entry.</b> Signed by the key that party registered — and only the submitting party can grant or revoke access to its own document.</li>
                 <li><b>The agent read what was submitted.</b> Stored bytes are re-hashed and compared before anything is decrypted.</li>
+                <li><b>A quorum validated every entry.</b> Each block carries signatures from the nodes that checked it, re-checkable by anyone afterwards.</li>
               </ul>
               <h3>What it does not prove</h3>
               <ul>
-                <li><b>That the log is complete.</b> One writer with store access could drop the most recent entries. Catching that needs a copy held by someone else.</li>
+                <li><b>That the operator is honest.</b> Dropping entries from one node is now caught by the other three — but whoever controls this deployment controls all four copies. That gap closes only when the nodes are run by different organisations.</li>
                 <li><b>Privacy from the operator.</b> Keys derive from passphrases in this environment, so whoever controls it can derive them.</li>
                 <li><b>That a document is true.</b> It shows provenance and integrity, not accuracy.</li>
               </ul>
@@ -441,7 +521,18 @@ export default function LedgerPage() {
             )}
           </div>
 
-          {!state?.cases.length && !composing && (
+          {net && !net.canCommit && (
+            <div className="banner esc" role="alert">
+              <span className="ic" aria-hidden>!</span>
+              <h3>
+                The network cannot agree on a current state, so no history is being served — {net.healthy} of {net.nodes.length} nodes are healthy
+                and {net.quorum} are required. Nothing has been lost: the nodes still hold {Math.max(...net.nodes.map((n) => n.height))} entries
+                each. Bring a node back online or repair it on the left.
+              </h3>
+            </div>
+          )}
+
+          {!state?.cases.length && !composing && net?.canCommit && (
             <div className="empty">
               <h2>Nothing has been submitted yet</h2>
               <p>
@@ -600,10 +691,12 @@ export default function LedgerPage() {
             </span>
           </div>
           <p className="small muted">
-            {state?.chain.blocks ?? 0} entries. Each one&apos;s hash covers the hash before it, so an edit anywhere breaks everything after.
+            {net?.canCommit
+              ? `${state?.chain.blocks ?? 0} entries, agreed by ${net.majorityCount} of ${net.nodes.length} nodes. Each entry's hash covers the one before it, and carries the signatures of the nodes that validated it.`
+              : "Not being served: the nodes do not agree on a current state."}
           </p>
 
-          {!state?.blocks.length && <p className="small muted">Nothing recorded yet.</p>}
+          {!state?.blocks.length && net?.canCommit && <p className="small muted">Nothing recorded yet.</p>}
           <ol className="logfeed">
             {(state?.blocks ?? []).slice().reverse().map((b) => (
               <li key={b.seq}>

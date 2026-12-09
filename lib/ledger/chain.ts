@@ -1,7 +1,10 @@
 /**
- * The chain itself: how a block is hashed, appended and verified.
+ * The chain itself: how a block is hashed, formed and verified.
  *
- * SINGLE-NODE DEMO LEDGER: tamper-evident, not decentralised.
+ * PERMISSIONED NETWORK, ONE OPERATOR. Four nodes each hold their own copy and
+ * must reach a quorum before anything commits (see consensus.ts), but all four
+ * run in this deployment, so independence is simulated and the operator is
+ * still a single point of trust.
  *
  * What verification actually proves, and nothing more:
  *   · every block is in sequence and names the hash of the one before it,
@@ -12,10 +15,12 @@
  *   · a party registered its keys once and never swapped them,
  *   · only the party that SUBMITted a document may grant or revoke access to it.
  *
- * What it does not prove: that the log is complete. One writer with access to
- * the store could drop the last N blocks. Detecting that needs a second copy
- * held by someone else, which is the part a real distributed ledger adds and
- * this demo does not have.
+ *   · a quorum of nodes independently validated and signed it, which anyone
+ *     can re-check later from the block alone.
+ *
+ * What it still does not prove: that the operator of all four nodes has not
+ * rewritten all four copies together. Separate copies catch one bad node, not
+ * one bad operator. That needs the nodes to be run by different organisations.
  */
 
 import { sha256Hex, signHash, verifyHash, type PartyKeys } from "./crypto";
@@ -38,8 +43,8 @@ export function blockHash(b: Omit<Block, "hash" | "sig">): string {
   return sha256Hex(JSON.stringify([b.seq, b.at, b.type, b.actor, b.payload, b.prevHash]));
 }
 
-export async function readChain(storage: LedgerStorage): Promise<Block[]> {
-  const raw = await storage.listBlocks();
+export async function readChain(storage: LedgerStorage, nodeId: string): Promise<Block[]> {
+  const raw = await storage.listBlocks(nodeId);
   const out: Block[] = [];
   for (const line of raw) {
     try {
@@ -54,13 +59,12 @@ export async function readChain(storage: LedgerStorage): Promise<Block[]> {
   return out;
 }
 
-export async function appendBlock(
-  storage: LedgerStorage,
-  keys: PartyKeys,
-  type: BlockType,
-  payload: BlockPayload,
-): Promise<Block> {
-  const chain = await readChain(storage);
+/**
+ * Forms a block on top of a given history and signs it as the acting party.
+ * It is not written anywhere: committing it to the network is consensus.ts's
+ * job, and it only lands if a quorum of nodes endorses it.
+ */
+export function makeBlock(chain: Block[], keys: PartyKeys, type: BlockType, payload: BlockPayload): Block {
   const prev = chain[chain.length - 1];
   const base = {
     seq: chain.length + 1,
@@ -71,16 +75,19 @@ export async function appendBlock(
     prevHash: prev ? prev.hash : GENESIS_PREV,
   };
   const hash = blockHash(base);
-  const block: Block = { ...base, hash, sig: signHash(hash, keys.signPrivate) };
-  await storage.appendBlock(JSON.stringify(block));
-  return block;
+  return { ...base, hash, sig: signHash(hash, keys.signPrivate) };
 }
 
 /* ------------------------------------------------------------------ */
 /* Verification                                                        */
 /* ------------------------------------------------------------------ */
 
-export function verifyChain(blocks: Block[]): ChainStatus {
+export interface VerifyOptions {
+  /** Also require a quorum of valid node signatures on every block. */
+  requireEndorsements?: boolean;
+}
+
+export function verifyChain(blocks: Block[], opts: VerifyOptions = {}): ChainStatus {
   const keyOf = new Map<string, string>(); // actor → registered signing key
   const submitter = new Map<string, string>(); // docId → the actor that submitted it
   let prev = GENESIS_PREV;
@@ -120,6 +127,19 @@ export function verifyChain(blocks: Block[]): ChainStatus {
       if (!owner) return fail(n, `block ${n} changes access to "${p?.docId}", which was never submitted`);
       if (owner !== b.actor)
         return fail(n, `block ${n}: "${b.actor}" tried to change access to a document submitted by "${owner}". Only the submitting party may grant or revoke.`);
+    }
+
+    if (opts.requireEndorsements) {
+      // Imported lazily: consensus.ts imports this module for its own checks.
+      const { endorsementsValid } = require("./consensus") as typeof import("./consensus");
+      const e = endorsementsValid(b);
+      if (!e.ok)
+        return fail(
+          n,
+          e.bad.length
+            ? `block ${n} has an endorsement that does not check out — ${e.bad.join("; ")}`
+            : `block ${n} carries only ${e.count} node endorsement(s); the network requires a quorum`,
+        );
     }
 
     prev = b.hash;

@@ -7,7 +7,9 @@
  * all be caught, and the pipeline must still run on a clean read.
  */
 
-import { blockHash, readChain, verifyChain } from "../lib/ledger/chain";
+import { blockHash, makeBlock, readChain, verifyChain } from "../lib/ledger/chain";
+import { agreedChain, corruptNode, endorse, endorsementsValid, networkStatus, nodeChain, repairNode, setOnline, truncateNode } from "../lib/ledger/consensus";
+import { NODES, QUORUM, nodeKeys } from "../lib/ledger/nodes";
 import { decryptDocument, deriveParty, encryptDocument, newDocumentKey, sha256Hex, unwrapKey, wrapKeyFor } from "../lib/ledger/crypto";
 import { ensureRegistered, grantAccess, inspectDocument, readForAgent, revokeAccess, submitCase, tamperDocument, caseSummaries } from "../lib/ledger";
 import { getStorage } from "../lib/ledger/storage";
@@ -74,7 +76,7 @@ const LABS = [
 
 (async () => {
   const storage = getStorage();
-  await storage.clear();
+  await storage.clear(NODES.map((n) => n.id));
 
   /* ---------------------------------------------------------------- */
   console.log("\nCrypto primitives");
@@ -107,7 +109,7 @@ const LABS = [
   ok("all four parties register on an empty ledger", first.registered.length === 4, first.registered.join(", "));
   const second = await ensureRegistered(storage);
   ok("registering again is a no-op", second.registered.length === 0);
-  ok("the chain verifies after registration", verifyChain(await readChain(storage)).ok);
+  ok("the chain verifies after registration", verifyChain((await agreedChain(storage)).chain).ok);
 
   const sub = await submitCase("st-marys", "Urticaria after nitrofurantoin", [
     { title: "Investigator note — Site 07", kind: "physician_note", text: NOTE },
@@ -117,9 +119,9 @@ const LABS = [
     { title: "Laboratory report — 12 Mar 2026", kind: "lab_report", text: LABS },
   ]);
   ok("two submissions with the same label are separate cases", sub.ledgerCase !== sub2.ledgerCase);
-  ok("the chain still verifies after submissions", verifyChain(await readChain(storage)).ok);
+  ok("the chain still verifies after submissions", verifyChain((await agreedChain(storage)).chain).ok);
 
-  const chainNow = await readChain(storage);
+  const chainNow = (await agreedChain(storage)).chain;
   ok("no plaintext reached the chain", !JSON.stringify(chainNow).includes("Nitrofurantoin"));
   ok("the chain records the ciphertext hash", /"cipherHash":"[0-9a-f]{64}"/.test(JSON.stringify(chainNow)));
 
@@ -131,7 +133,7 @@ const LABS = [
   ok("an ACCESS block was written for the read", read.accessBlocks.length === 1);
   ok("the bundle is marked as an upload with no reference answer", read.bundle.set === "upload" && !read.bundle.reference);
 
-  const beforeReads = caseSummaries(await readChain(storage)).find((c) => c.ledgerCase === sub.ledgerCase)!;
+  const beforeReads = caseSummaries((await agreedChain(storage)).chain).find((c) => c.ledgerCase === sub.ledgerCase)!;
   ok("the case summary counts the read", beforeReads.reads === 1, `counted ${beforeReads.reads}`);
 
   console.log("\nThe pipeline runs on a ledger case unchanged");
@@ -182,7 +184,7 @@ const LABS = [
     () => readForAgent(sub2.ledgerCase),
     /no active grant/i,
   );
-  const summaries = caseSummaries(await readChain(storage));
+  const summaries = caseSummaries((await agreedChain(storage)).chain);
   ok("the UI view shows the document as revoked", summaries.find((c) => c.ledgerCase === sub2.ledgerCase)!.revoked === 1);
 
   await grantAccess(sub2.docIds[0], AGENT_ID);
@@ -199,11 +201,11 @@ const LABS = [
     () => readForAgent(sub.ledgerCase),
     /no longer matches the hash recorded on the ledger\. Pipeline halted/,
   );
-  ok("the chain itself still verifies — the blob changed, not the log", verifyChain(await readChain(storage)).ok);
+  ok("the chain itself still verifies — the blob changed, not the log", verifyChain((await agreedChain(storage)).chain).ok);
 
   /* ---------------------------------------------------------------- */
   console.log("\nTampering with the log");
-  const good = await readChain(storage);
+  const good = (await agreedChain(storage)).chain;
 
   const edited: Block[] = JSON.parse(JSON.stringify(good));
   (edited[5].payload as { title?: string }).title = "A different document";
@@ -279,21 +281,104 @@ const LABS = [
 
   /* ---------------------------------------------------------------- */
   console.log("\nA broken log stops the agent entirely");
-  await storage.clear();
+  await storage.clear(NODES.map((n) => n.id));
   await ensureRegistered(storage);
   const s3 = await submitCase("st-marys", "Chain break check", [{ title: "Note", kind: "physician_note", text: NOTE }]);
   {
     // Rewrite the stored log with one block edited, then ask the agent to read.
-    const blocks = await readChain(storage);
+    const blocks = (await agreedChain(storage)).chain;
     (blocks[5].payload as { title?: string }).title = "edited after the fact";
-    await storage.clear();
-    for (const b of blocks) await storage.appendBlock(JSON.stringify(b));
+    for (const n of NODES) await storage.replaceBlocks(n.id, blocks.map((x) => JSON.stringify(x)));
   }
   await throws(
-    "the agent refuses to read from a ledger that does not verify",
+    "the agent refuses when every node's copy has been rewritten",
     () => readForAgent(s3.ledgerCase),
-    /does not verify.*No document was read/s,
+    /No document was read/s,
   );
+  await storage.clear(NODES.map((n) => n.id));
+
+  /* ---------------------------------------------------------------- */
+  console.log("\nConsensus: the network");
+  await ensureRegistered(storage);
+  const net0 = await networkStatus(storage);
+  ok(`all ${NODES.length} nodes hold the same head`, net0.healthy === NODES.length && net0.majorityCount === NODES.length);
+  ok("the quorum is a majority, not everyone", QUORUM > NODES.length / 2 && QUORUM < NODES.length);
+
+  const cs = await submitCase("st-marys", "Consensus check", [{ title: "Note", kind: "physician_note", text: NOTE }]);
+  const chainA = await nodeChain(storage, NODES[0].id);
+  const lastBlock = chainA[chainA.length - 1];
+  ok("a committed block carries node endorsements", (lastBlock.endorsements?.length ?? 0) >= QUORUM, String(lastBlock.endorsements?.length));
+  ok("the endorsements verify against the nodes' registered keys", endorsementsValid(lastBlock).ok);
+  ok("every node holds an identical copy", new Set(await Promise.all(NODES.map(async (n) => (await nodeChain(storage, n.id)).length))).size === 1);
+
+  {
+    // A block nobody asked for: valid-looking, but never endorsed.
+    const forgedBlock = { ...lastBlock, endorsements: [] };
+    ok("a block with no endorsements fails verification", !verifyChain([...chainA.slice(0, -1), forgedBlock], { requireEndorsements: true }).ok);
+    const faked = { ...lastBlock, endorsements: [{ node: NODES[0].id, sig: lastBlock.endorsements![1].sig }] };
+    ok("an endorsement signed by the wrong node is caught", !endorsementsValid(faked).ok);
+  }
+
+  console.log("\nOne bad node is survived");
+  const bad = await corruptNode(storage, NODES[1].id);
+  ok("a node's copy can be altered for the demo", bad.ok);
+  const net1 = await networkStatus(storage);
+  ok("the altered node is reported as diverged", net1.diverged.includes(NODES[1].id), net1.diverged.join());
+  ok("only three nodes are now healthy", net1.healthy === 3, `healthy=${net1.healthy}`);
+  // Worth being precise about: the edit was to a block in the middle, so the
+  // node's HEAD is unchanged and still matches everyone else's. Comparing
+  // heads alone would miss this. It is caught because each node re-verifies
+  // its whole copy, not just its last entry.
+  ok("an edit below the head leaves the head matching, so heads alone would miss it", net1.majorityCount === NODES.length);
+  ok("it is caught anyway, because each node re-verifies its whole copy", net1.nodes.find((n) => n.id === NODES[1].id)!.chainOk === false);
+  ok("the network can still commit and read", net1.canCommit);
+  const stillReads = await readForAgent({ ledgerCase: cs.ledgerCase });
+  ok("the agent reads from the agreed copy, not the altered one", stillReads.bundle.documents.length === 1);
+
+  const fixed = await repairNode(storage, NODES[1].id);
+  ok("a diverged node can be repaired from the agreed history", fixed.height > 0 && (await networkStatus(storage)).healthy === NODES.length);
+
+  console.log("\nDropping entries is what a single log cannot catch");
+  const tr = await truncateNode(storage, NODES[2].id, 2);
+  ok("entries can be dropped from one node", tr.ok);
+  const net2 = await networkStatus(storage);
+  ok("the shortened node is caught by comparison with the others", net2.diverged.includes(NODES[2].id));
+  ok("its height is visibly behind", net2.nodes.find((n) => n.id === NODES[2].id)!.height < net2.height);
+  await repairNode(storage, NODES[2].id);
+
+  console.log("\nQuorum");
+  setOnline(NODES[0].id, false);
+  ok("the network tolerates one node being offline", (await networkStatus(storage)).canCommit);
+  const okWhileDown = await submitCase("city-lab", "Written with one node down", [{ title: "Lab", kind: "lab_report", text: LABS }]);
+  ok("a block still commits with three of four", okWhileDown.docIds.length === 1);
+  const behind = (await networkStatus(storage)).nodes.find((n) => n.id === NODES[0].id)!;
+  ok("the offline node is left behind rather than written to", behind.height < (await networkStatus(storage)).height);
+
+  setOnline(NODES[1].id, false);
+  ok("two nodes down means no quorum", !(await networkStatus(storage)).canCommit);
+  await throws(
+    "nothing commits without a quorum",
+    () => submitCase("city-lab", "Should not be written", [{ title: "Lab", kind: "lab_report", text: LABS }]),
+    /does not agree on a current state|did not reach quorum/,
+  );
+  await throws("and nothing can be read either", () => readForAgent({ ledgerCase: cs.ledgerCase }), /does not agree on a current state/);
+
+  setOnline(NODES[0].id, true);
+  setOnline(NODES[1].id, true);
+  await repairNode(storage, NODES[0].id);
+  await repairNode(storage, NODES[1].id);
+  const net3 = await networkStatus(storage);
+  ok("bringing the nodes back and repairing them restores the network", net3.healthy === NODES.length && net3.canCommit);
+
+  {
+    // Endorsement is independent: a node is asked, and it can say no.
+    const chain = (await agreedChain(storage)).chain;
+    const wrong = makeBlock(chain, nodeKeys(NODES[0].id), "ACCESS", { docId: "doc-nope", ledgerCase: "x", purpose: "test" });
+    const r = await endorse(storage, NODES[3].id, wrong);
+    ok("a node refuses a block from an actor that is not a registered party", !r.ok && /has not registered keys/.test(r.reason ?? ""), r.reason);
+  }
+
+  await storage.clear(NODES.map((n) => n.id));
 
   /* ---------------------------------------------------------------- */
   console.log("\nSubmission links");
@@ -325,7 +410,7 @@ const LABS = [
 
   /* ---------------------------------------------------------------- */
   console.log("\nA changed passphrase is explained, not dumped as a crypto error");
-  await storage.clear();
+  await storage.clear(NODES.map((n) => n.id));
   process.env.SURE_DEMO_PASSPHRASE = "ledger-test-sources";
   process.env.SURE_AGENT_PASSPHRASE = "ledger-test-agent";
   await ensureRegistered(storage);
@@ -345,7 +430,7 @@ const LABS = [
   delete process.env.SURE_DEMO_PASSPHRASE;
   delete process.env.SURE_AGENT_PASSPHRASE;
 
-  await storage.clear();
+  await storage.clear(NODES.map((n) => n.id));
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);
 })();

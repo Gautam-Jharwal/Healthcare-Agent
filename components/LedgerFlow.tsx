@@ -56,10 +56,12 @@ export interface LedgerFlowProps {
   outcome: "open" | "halt" | "withheld" | null;
   /** Lights the revoke / re-grant loop over the Grant node. */
   revoked: boolean;
+  /** Why the run would halt, so the node does not claim the wrong reason. */
+  haltReason?: string;
   caption?: string;
 }
 
-export default function LedgerFlow({ states, outcome, revoked, caption }: LedgerFlowProps) {
+export default function LedgerFlow({ states, outcome, revoked, haltReason, caption }: LedgerFlowProps) {
   const st = (id: FlowId): FlowState => states[id] ?? "idle";
   const edgeClass = (a: FlowId, b: FlowId, kind?: string) => {
     const sa = st(a), sb = st(b);
@@ -108,7 +110,7 @@ export default function LedgerFlow({ states, outcome, revoked, caption }: Ledger
                 <rect x={n.x - W / 2} y={n.y - H / 2} width={W} height={H} rx={n.round ? 22 : 8} />
               )}
               <text x={n.x} y={n.sub ? n.y - 7 : n.y}>{n.label}</text>
-              {n.sub && <text className="sub" x={n.x} y={n.y + 10}>{n.sub}</text>}
+              {n.sub && <text className="sub" x={n.x} y={n.y + 10}>{n.id === "halt" && haltReason ? haltReason : n.sub}</text>}
             </g>
           );
         })}

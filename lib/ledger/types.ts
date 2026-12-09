@@ -72,6 +72,12 @@ export type BlockPayload =
   | RevokePayload
   | AccessPayload;
 
+/** One node's signature over a block's hash, collected before it commits. */
+export interface Endorsement {
+  node: string;
+  sig: string;
+}
+
 export interface Block {
   seq: number;
   at: string;
@@ -80,8 +86,14 @@ export interface Block {
   payload: BlockPayload;
   prevHash: string;
   hash: string;
-  /** Ed25519 signature over `hash`, base64. */
+  /** Ed25519 signature over `hash` by the acting party, base64. */
   sig: string;
+  /**
+   * Signatures from the nodes that independently validated this block. They
+   * are not part of `hash` — they are made over it — so they can be collected
+   * after the block is formed and checked by anyone afterwards.
+   */
+  endorsements?: Endorsement[];
 }
 
 export const GENESIS_PREV = "0".repeat(64);
@@ -95,6 +107,35 @@ export interface ChainStatus {
   ok: boolean;
   blocks: number;
   problem: ChainProblem | null;
+}
+
+/** One node's view of the log, as the network sees it. */
+export interface NodeStatus {
+  id: string;
+  name: string;
+  operator: string;
+  about: string;
+  online: boolean;
+  height: number;
+  head: string;
+  /** Does this node's own copy pass every rule on its own? */
+  chainOk: boolean;
+  problem: string | null;
+  /** Does its head match what most nodes hold? */
+  agreesWithMajority: boolean;
+}
+
+export interface NetworkStatus {
+  nodes: NodeStatus[];
+  quorum: number;
+  /** The head hash most nodes agree on, and how many hold it. */
+  majorityHead: string | null;
+  majorityCount: number;
+  height: number;
+  /** Nodes that are online, verify locally and sit on the majority head. */
+  healthy: number;
+  canCommit: boolean;
+  diverged: string[];
 }
 
 export interface LedgerParty {

@@ -63,17 +63,33 @@ export interface PartyKeys {
   boxPublicKey: string;
 }
 
-/** Everything a party needs for one request. Never cached, never written down. */
+/**
+ * scrypt is deliberately slow, and verifying a chain of N blocks against M
+ * nodes asks for the same key thousands of times. Keys are memoised for the
+ * life of the process, keyed by the passphrase that produced them — so a
+ * changed passphrase still produces different keys, and nothing is written to
+ * disk or to the store. They are still never persisted; this is a cache, not
+ * a keystore.
+ */
+const keyCache = new Map<string, PartyKeys>();
+
 export function deriveParty(passphrase: string, partyId: string): PartyKeys {
+  const cacheKey = `${sha256Hex(passphrase)}|${partyId}`;
+  const hit = keyCache.get(cacheKey);
+  if (hit) return hit;
+
   const signPrivate = privateFromSeed(deriveSeed(passphrase, partyId, "sign"), "sign");
   const boxPrivate = privateFromSeed(deriveSeed(passphrase, partyId, "box"), "box");
-  return {
+  const keys: PartyKeys = {
     partyId,
     signPrivate,
     signPublicKey: exportPublic(signPrivate),
     boxPrivate,
     boxPublicKey: exportPublic(boxPrivate),
   };
+  if (keyCache.size > 64) keyCache.clear();
+  keyCache.set(cacheKey, keys);
+  return keys;
 }
 
 /** Public keys travel as base64 SPKI DER, which imports back without guesswork. */

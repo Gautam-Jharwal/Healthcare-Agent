@@ -11,7 +11,9 @@
 
 import { randomBytes } from "node:crypto";
 import type { CaseBundle, CaseDocument, DocKind } from "../cases";
-import { accessFor, appendBlock, partiesOf, readChain, verifyChain } from "./chain";
+import { accessFor, makeBlock, partiesOf, verifyChain } from "./chain";
+import { agreedChain, commit, networkStatus } from "./consensus";
+import { NODES, QUORUM } from "./nodes";
 import {
   decryptDocument,
   encryptDocument,
@@ -38,13 +40,34 @@ export const LEDGER_DISCLAIMER =
 
 const DOC_KINDS: DocKind[] = ["physician_note", "patient_diary", "lab_report", "ae_form"];
 
+/**
+ * Proposes a block to the network and returns it once it has committed.
+ * Throws if the nodes do not reach a quorum, in which case nothing was
+ * written to any copy.
+ */
+async function propose(
+  storage: LedgerStorage,
+  keys: Parameters<typeof makeBlock>[1],
+  type: Parameters<typeof makeBlock>[2],
+  payload: Parameters<typeof makeBlock>[3],
+) {
+  const { chain } = await agreedChain(storage);
+  const res = await commit(storage, makeBlock(chain, keys, type, payload));
+  return res.block;
+}
+
+/** The history the network agrees on. Every read goes through this. */
+async function currentChain(storage: LedgerStorage) {
+  return (await agreedChain(storage)).chain;
+}
+
 /* ------------------------------------------------------------------ */
 /* Registration                                                       */
 /* ------------------------------------------------------------------ */
 
 /** Registers any party that is not on the chain yet. Safe to call repeatedly. */
 export async function ensureRegistered(storage: LedgerStorage = getStorage()): Promise<{ registered: string[] }> {
-  const existing = new Set(partiesOf(await readChain(storage)).map((p) => p.id));
+  const existing = new Set(partiesOf(await currentChain(storage)).map((p) => p.id));
   const registered: string[] = [];
   for (const def of PARTIES) {
     if (existing.has(def.id)) continue;
@@ -55,7 +78,7 @@ export async function ensureRegistered(storage: LedgerStorage = getStorage()): P
       signPublicKey: keys.signPublicKey,
       boxPublicKey: keys.boxPublicKey,
     };
-    await appendBlock(storage, keys, "REGISTER", payload);
+    await propose(storage, keys, "REGISTER", payload);
     registered.push(def.id);
   }
   return { registered };
@@ -100,7 +123,7 @@ export async function submitCase(
   await ensureRegistered(storage);
   const sourceKeys = keysFor(source);
   const agentKeys = keysFor(AGENT_ID);
-  const agentBoxPublic = partiesOf(await readChain(storage)).find((p) => p.id === AGENT_ID)?.boxPublicKey ?? agentKeys.boxPublicKey;
+  const agentBoxPublic = partiesOf(await currentChain(storage)).find((p) => p.id === AGENT_ID)?.boxPublicKey ?? agentKeys.boxPublicKey;
 
   const label = caseLabel.trim().slice(0, 80) || "Untitled case";
   const ledgerCase = `${label}#${randomBytes(2).toString("hex")}`;
@@ -125,16 +148,16 @@ export async function submitCase(
       cipherHash: sha256Hex(blob),
       bytes: blob.length,
     };
-    const submitBlock = await appendBlock(storage, sourceKeys, "SUBMIT", submit);
+    const submitBlock = await propose(storage, sourceKeys, "SUBMIT", submit);
     blocks++;
 
     // The source keeps its own access, and the agent is granted a separate
     // wrapping of the same key. Revoking one does not touch the other.
     const selfGrant: GrantPayload = { docId, to: source, key: wrapKeyFor(key, sourceKeys.boxPublicKey) };
-    await appendBlock(storage, sourceKeys, "GRANT", selfGrant);
+    await propose(storage, sourceKeys, "GRANT", selfGrant);
     blocks++;
     const agentGrant: GrantPayload = { docId, to: AGENT_ID, key: wrapKeyFor(key, agentBoxPublic) };
-    await appendBlock(storage, sourceKeys, "GRANT", agentGrant);
+    await propose(storage, sourceKeys, "GRANT", agentGrant);
     blocks++;
 
     docIds.push(docId);
@@ -157,7 +180,7 @@ export async function submitCase(
 
 /** Re-grants a revoked document. Only the submitting party may do this. */
 export async function grantAccess(docId: string, to: string, storage: LedgerStorage = getStorage()): Promise<Block> {
-  const chain = await readChain(storage);
+  const chain = await currentChain(storage);
   const owner = chain.find((b) => b.type === "SUBMIT" && (b.payload as SubmitPayload).docId === docId)?.actor;
   if (!owner) throw new Error(`document "${docId}" is not on the ledger`);
   const recipient = partiesOf(chain).find((p) => p.id === to);
@@ -170,15 +193,15 @@ export async function grantAccess(docId: string, to: string, storage: LedgerStor
   if (!own.granted || !own.key) throw new Error(`"${owner}" no longer holds a key for "${docId}", so access cannot be re-granted`);
   const docKey = unwrapKey(own.key, ownerKeys.boxPrivate);
   const payload: GrantPayload = { docId, to, key: wrapKeyFor(docKey, recipient.boxPublicKey) };
-  return appendBlock(storage, ownerKeys, "GRANT", payload);
+  return propose(storage, ownerKeys, "GRANT", payload);
 }
 
 export async function revokeAccess(docId: string, to: string, reason?: string, storage: LedgerStorage = getStorage()): Promise<Block> {
-  const chain = await readChain(storage);
+  const chain = await currentChain(storage);
   const owner = chain.find((b) => b.type === "SUBMIT" && (b.payload as SubmitPayload).docId === docId)?.actor;
   if (!owner) throw new Error(`document "${docId}" is not on the ledger`);
   const payload: RevokePayload = { docId, to, reason: reason?.slice(0, 200) };
-  return appendBlock(storage, keysFor(owner), "REVOKE", payload);
+  return propose(storage, keysFor(owner), "REVOKE", payload);
 }
 
 /* ------------------------------------------------------------------ */
@@ -240,12 +263,15 @@ export async function readForAgent(target: ReadTarget, purpose = "ICSR case proc
   const byCase = typeof target === "string" ? target : "ledgerCase" in target ? target.ledgerCase : null;
   const pickedIds = typeof target === "string" || "ledgerCase" in target ? null : target.docIds;
   const pickedLabel = typeof target === "string" || "ledgerCase" in target ? undefined : target.label;
-  const chain = await readChain(storage);
-  const status = verifyChain(chain);
+  // agreedChain refuses unless a quorum of nodes is healthy and on the same
+  // head, so a single altered node cannot feed the agent a doctored history.
+  const { chain, status: net } = await agreedChain(storage);
+  const status = verifyChain(chain, { requireEndorsements: true });
   if (!status.ok)
     throw new Error(
-      `The ledger does not verify (${status.problem?.reason ?? "unknown problem"}). No document was read and the pipeline was not started.`,
+      `The agreed ledger does not verify (${status.problem?.reason ?? "unknown problem"}). No document was read and the pipeline was not started.`,
     );
+  void net;
 
   const all = chain
     .filter((b) => b.type === "SUBMIT")
@@ -345,7 +371,7 @@ export async function readForAgent(target: ReadTarget, purpose = "ICSR case proc
   for (const d of documents) {
     const s = submits.find((x) => x.docId === d.id)!;
     const payload: AccessPayload = { docId: d.id, ledgerCase: s.ledgerCase, purpose };
-    const b = await appendBlock(storage, agentKeys, "ACCESS", payload);
+    const b = await propose(storage, agentKeys, "ACCESS", payload);
     accessBlocks.push(b.seq);
   }
 
@@ -400,8 +426,8 @@ export interface DocumentInspection {
  * ledger, not illustrative.
  */
 export async function inspectDocument(docId: string, storage: LedgerStorage = getStorage()): Promise<DocumentInspection> {
-  const chain = await readChain(storage);
-  const status = verifyChain(chain);
+  const chain = await currentChain(storage);
+  const status = verifyChain(chain, { requireEndorsements: true });
   const submitBlock = chain.find((b) => b.type === "SUBMIT" && (b.payload as SubmitPayload).docId === docId);
   if (!submitBlock) throw new Error(`Document "${docId}" is not on the ledger.`);
   const s = submitBlock.payload as SubmitPayload;
@@ -445,7 +471,7 @@ export async function inspectDocument(docId: string, storage: LedgerStorage = ge
     {
       step: "1 · Verify the whole log",
       detail: status.ok
-        ? `${status.blocks} entries check out: order, hash links, signatures and who may grant what.`
+        ? `${status.blocks} entries check out on ${QUORUM}+ of ${NODES.length} nodes: order, hash links, party signatures, who may grant what, and a quorum of node endorsements.`
         : `The log does not verify — ${status.problem?.reason}. Nothing is read.`,
       ok: status.ok,
     },
@@ -580,6 +606,8 @@ export interface LedgerState {
   storage: { kind: string; note: string };
   passphrases: { sourcesUsingDefault: boolean; agentUsingDefault: boolean };
   chain: ReturnType<typeof verifyChain>;
+  /** Every node's height and head, and whether the network agrees. */
+  network: Awaited<ReturnType<typeof networkStatus>>;
   /** Stored bytes re-hashed against the log, so the page can say so honestly. */
   integrity: { checked: number; mismatched: string[] };
   parties: LedgerPartyView[];
@@ -625,7 +653,8 @@ function describe(b: Block, nameOf: (id: string) => string): string {
 }
 
 export async function ledgerState(storage: LedgerStorage = getStorage()): Promise<LedgerState> {
-  const blocks = await readChain(storage);
+  const net = await networkStatus(storage);
+  const blocks = net.canCommit ? await currentChain(storage) : [];
   const registered = partiesOf(blocks);
   const nameOf = (id: string) => registered.find((p) => p.id === id)?.name ?? id;
 
@@ -643,7 +672,8 @@ export async function ledgerState(storage: LedgerStorage = getStorage()): Promis
     disclaimer: LEDGER_DISCLAIMER,
     storage: { kind: storage.kind, note: storage.note },
     passphrases: passphraseState(),
-    chain: verifyChain(blocks),
+    chain: verifyChain(blocks, { requireEndorsements: true }),
+    network: net,
     parties: PARTIES.map((def) => {
       const r = registered.find((p) => p.id === def.id);
       return {

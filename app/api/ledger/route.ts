@@ -13,6 +13,8 @@ import {
   type SubmitDocInput,
 } from "@/lib/ledger";
 import { linkParty, linksAreGuessable, partyForToken, submitLinks } from "@/lib/ledger/links";
+import { NODES } from "@/lib/ledger/nodes";
+import { corruptNode, repairNode, setOnline, truncateNode } from "@/lib/ledger/consensus";
 import type { DocKind } from "@/lib/cases";
 import { rateLimited, clientKey } from "@/lib/ratelimit";
 
@@ -132,9 +134,36 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "reset") {
-      await getStorage().clear();
+      await getStorage().clear(NODES.map((n) => n.id));
+      for (const n of NODES) setOnline(n.id, true);
       await ensureRegistered();
       return Response.json({ ok: true, state: await ledgerState() });
+    }
+
+    // ---- network controls, all demo-only ----
+    if (action === "node") {
+      const nodeId = String(body.nodeId ?? "");
+      if (!NODES.some((n) => n.id === nodeId)) return bad(`"${nodeId}" is not a node on this network.`);
+      const op = String(body.op ?? "");
+      if (op === "offline" || op === "online") {
+        setOnline(nodeId, op === "online");
+        return Response.json({ ok: true, note: `${nodeId} is now ${op}.`, state: await ledgerState() });
+      }
+      if (op === "corrupt") {
+        const r = await corruptNode(getStorage(), nodeId);
+        if (!r.ok) return bad(r.what, 409);
+        return Response.json({ ok: true, note: `${r.what} The other nodes still hold the original, so the network outvotes it.`, state: await ledgerState() });
+      }
+      if (op === "truncate") {
+        const r = await truncateNode(getStorage(), nodeId);
+        if (!r.ok) return bad(r.what, 409);
+        return Response.json({ ok: true, note: `${r.what} This is the attack a single log cannot catch.`, state: await ledgerState() });
+      }
+      if (op === "repair") {
+        const r = await repairNode(getStorage(), nodeId);
+        return Response.json({ ok: true, note: `${nodeId} was brought back to the agreed history, ${r.height} entries.`, state: await ledgerState() });
+      }
+      return bad(`Unknown node operation "${op}".`);
     }
 
     return bad(`Unknown action "${action}".`);

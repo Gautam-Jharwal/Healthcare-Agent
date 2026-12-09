@@ -12,7 +12,13 @@
  * file-backed ledger would appear to work and then silently lose blocks.
  */
 
-const BLOCKS_KEY = "sure:ledger:blocks";
+/**
+ * Every node keeps its own copy of the log under its own key, so the copies
+ * can genuinely drift apart and be compared. Documents are kept once: a blob
+ * store is shared infrastructure in the real pattern too, because replicating
+ * patient documents to every node is exactly what you must not do.
+ */
+const BLOCKS_KEY = (nodeId: string) => `sure:ledger:node:${nodeId}:blocks`;
 const BLOB_KEY = (docId: string) => `sure:ledger:blob:${docId}`;
 
 export type StorageKind = "upstash" | "memory";
@@ -21,11 +27,14 @@ export interface LedgerStorage {
   kind: StorageKind;
   /** Human-readable note for the UI about what this storage guarantees. */
   note: string;
-  listBlocks(): Promise<string[]>;
-  appendBlock(json: string): Promise<void>;
+  /** One node's copy of the log. */
+  listBlocks(nodeId: string): Promise<string[]>;
+  appendBlock(nodeId: string, json: string): Promise<void>;
+  /** Replaces a node's whole copy. Used to repair a node, and to corrupt one in the demo. */
+  replaceBlocks(nodeId: string, lines: string[]): Promise<void>;
   putBlob(docId: string, blob: Buffer): Promise<void>;
   getBlob(docId: string): Promise<Buffer | null>;
-  clear(): Promise<void>;
+  clear(nodeIds: string[]): Promise<void>;
 }
 
 /* ------------------------------------------------------------------ */
@@ -56,11 +65,15 @@ function upstashStorage(cfg: { url: string; token: string }): LedgerStorage {
   return {
     kind: "upstash",
     note: "Blocks are kept in a hosted key-value store, so the ledger survives a restart and is shared between visitors.",
-    async listBlocks() {
-      return (await command<string[] | null>(cfg, ["LRANGE", BLOCKS_KEY, 0, -1])) ?? [];
+    async listBlocks(nodeId) {
+      return (await command<string[] | null>(cfg, ["LRANGE", BLOCKS_KEY(nodeId), 0, -1])) ?? [];
     },
-    async appendBlock(json) {
-      await command(cfg, ["RPUSH", BLOCKS_KEY, json]);
+    async appendBlock(nodeId, json) {
+      await command(cfg, ["RPUSH", BLOCKS_KEY(nodeId), json]);
+    },
+    async replaceBlocks(nodeId, lines) {
+      await command(cfg, ["DEL", BLOCKS_KEY(nodeId)]);
+      for (const l of lines) await command(cfg, ["RPUSH", BLOCKS_KEY(nodeId), l]);
     },
     async putBlob(docId, blob) {
       await command(cfg, ["SET", BLOB_KEY(docId), blob.toString("base64")]);
@@ -69,15 +82,16 @@ function upstashStorage(cfg: { url: string; token: string }): LedgerStorage {
       const v = await command<string | null>(cfg, ["GET", BLOB_KEY(docId)]);
       return v ? Buffer.from(v, "base64") : null;
     },
-    async clear() {
-      const blocks = await this.listBlocks();
+    async clear(nodeIds) {
       const ids = new Set<string>();
-      for (const b of blocks) {
-        const d = (JSON.parse(b) as { payload?: { docId?: string } }).payload?.docId;
-        if (d) ids.add(d);
+      for (const n of nodeIds) {
+        for (const b of await this.listBlocks(n)) {
+          const d = (JSON.parse(b) as { payload?: { docId?: string } }).payload?.docId;
+          if (d) ids.add(d);
+        }
+        await command(cfg, ["DEL", BLOCKS_KEY(n)]);
       }
       for (const id of ids) await command(cfg, ["DEL", BLOB_KEY(id)]);
-      await command(cfg, ["DEL", BLOCKS_KEY]);
     },
   };
 }
@@ -87,14 +101,14 @@ function upstashStorage(cfg: { url: string; token: string }): LedgerStorage {
 /* ------------------------------------------------------------------ */
 
 interface MemoryStore {
-  blocks: string[];
+  blocks: Map<string, string[]>;
   blobs: Map<string, Buffer>;
 }
 
 const g = globalThis as unknown as { __sureLedger?: MemoryStore };
 
 function memory(): MemoryStore {
-  if (!g.__sureLedger) g.__sureLedger = { blocks: [], blobs: new Map() };
+  if (!g.__sureLedger) g.__sureLedger = { blocks: new Map(), blobs: new Map() };
   return g.__sureLedger;
 }
 
@@ -102,11 +116,15 @@ function memoryStorage(): LedgerStorage {
   return {
     kind: "memory",
     note: "Blocks are kept in this server instance's memory. They are lost when the instance restarts, and a second instance would start an empty ledger.",
-    async listBlocks() {
-      return [...memory().blocks];
+    async listBlocks(nodeId) {
+      return [...(memory().blocks.get(nodeId) ?? [])];
     },
-    async appendBlock(json) {
-      memory().blocks.push(json);
+    async appendBlock(nodeId, json) {
+      const m = memory();
+      m.blocks.set(nodeId, [...(m.blocks.get(nodeId) ?? []), json]);
+    },
+    async replaceBlocks(nodeId, lines) {
+      memory().blocks.set(nodeId, [...lines]);
     },
     async putBlob(docId, blob) {
       memory().blobs.set(docId, Buffer.from(blob));
@@ -117,7 +135,7 @@ function memoryStorage(): LedgerStorage {
     },
     async clear() {
       const m = memory();
-      m.blocks = [];
+      m.blocks.clear();
       m.blobs.clear();
     },
   };

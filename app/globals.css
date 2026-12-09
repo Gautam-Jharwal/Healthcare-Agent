@@ -580,3 +580,11 @@ code.fp { font-family: var(--font-quote); font-size: 11.5px; color: var(--ink-2)
 .pc-link { flex-direction: column; align-items: stretch; gap: 4px; }
 .pc-link a { display: block; font-size: 11px; }
 .pc-link .btn { align-self: flex-start; }
+
+/* ---- ledger: node cards ---- */
+.node-card { border: 1px solid var(--rule); border-left: 3px solid var(--sourced); border-radius: var(--r-md);
+  background: var(--panel); padding: 8px 10px; display: grid; gap: 4px; }
+.node-card.bad { border-left-color: var(--conflict); }
+.nc-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--ink-3); }
+.node-card .row.tight { margin-top: 3px; }
+.node-card .btn.sm { padding: 1px 6px; font-size: 11px; }
