@@ -1,5 +1,5 @@
 {
-  "at": "2026-12-09T12:09:09.565Z",
+  "at": "2026-12-09T19:55:47.262Z",
   "scores": [
     {
       "caseId": "IN-2026-0392",
@@ -179,7 +179,7 @@
       "modelCitationsRejected": 0,
       "narrativeClaims": 7,
       "narrativeUnsupported": 0,
-      "ms": 16
+      "ms": 18
     },
     {
       "caseId": "IN-2026-0417",
@@ -1090,7 +1090,7 @@
       "modelCitationsRejected": 0,
       "narrativeClaims": 15,
       "narrativeUnsupported": 0,
-      "ms": 2
+      "ms": 3
     },
     {
       "caseId": "IN-2026-0499",
@@ -1271,7 +1271,7 @@
       "modelCitationsRejected": 0,
       "narrativeClaims": 14,
       "narrativeUnsupported": 0,
-      "ms": 1
+      "ms": 2
     },
     {
       "caseId": "IN-2026-0505",

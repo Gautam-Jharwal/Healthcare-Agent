@@ -553,3 +553,30 @@ code.fp { font-family: var(--font-quote); font-size: 11.5px; color: var(--ink-2)
   font-size: 20px; line-height: 1; color: var(--ink-3); padding: 2px 6px; border-radius: 6px; }
 .about-close:hover { color: var(--ink); background: var(--paper); }
 .warn-line { color: var(--ink-2); border-left: 2px solid var(--gap); padding: 2px 0 2px 9px; margin: 0 0 10px; max-width: 80ch; }
+
+/* ---- ledger: lanes on the flow diagram ---- */
+.pipe .lane-rule { stroke: var(--rule); stroke-width: 1.2; stroke-dasharray: 4 4; }
+.pipe .lane-label { font-family: var(--font-ui); font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em;
+  text-transform: uppercase; fill: var(--ink-3); text-anchor: middle; }
+.pipe .node.read rect, .pipe .node.read path.shape { fill: var(--human-bg); stroke: var(--human); stroke-width: 2; }
+.pipe .node.read text { fill: var(--human); }
+
+/* ---- ledger: party cards in the left rail ---- */
+.party-card { border: 1px solid var(--rule); border-radius: var(--r-md); background: var(--panel); padding: 9px 10px; display: grid; gap: 4px; }
+.pc-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pc-keys { display: grid; gap: 1px; font-size: 11px; color: var(--ink-3); }
+.pc-link { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 3px;
+  border-top: 1px dashed var(--rule); padding-top: 5px; }
+.pc-link a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- ledger: the log feed in the right rail ---- */
+.logfeed { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; overflow-y: auto; }
+.logfeed li { border: 1px solid var(--rule); border-radius: var(--r-md); background: var(--paper); padding: 7px 9px; display: grid; gap: 3px; }
+.lf-top { display: flex; align-items: center; gap: 6px; }
+.lf-seq { font-family: var(--font-quote); font-size: 11px; color: var(--ink-3); min-width: 18px; }
+.lf-actor { font-size: 11.5px; color: var(--ink-2); margin-left: auto; }
+.lf-sum { font-size: 12.5px; color: var(--ink); line-height: 1.4; }
+.lf-hash { display: flex; justify-content: space-between; gap: 8px; font-size: 10.5px; opacity: 0.75; }
+.pc-link { flex-direction: column; align-items: stretch; gap: 4px; }
+.pc-link a { display: block; font-size: 11px; }
+.pc-link .btn { align-self: flex-start; }

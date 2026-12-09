@@ -580,6 +580,8 @@ export interface LedgerState {
   storage: { kind: string; note: string };
   passphrases: { sourcesUsingDefault: boolean; agentUsingDefault: boolean };
   chain: ReturnType<typeof verifyChain>;
+  /** Stored bytes re-hashed against the log, so the page can say so honestly. */
+  integrity: { checked: number; mismatched: string[] };
   parties: LedgerPartyView[];
   cases: LedgerCaseSummary[];
   blocks: {
@@ -626,7 +628,18 @@ export async function ledgerState(storage: LedgerStorage = getStorage()): Promis
   const blocks = await readChain(storage);
   const registered = partiesOf(blocks);
   const nameOf = (id: string) => registered.find((p) => p.id === id)?.name ?? id;
+
+  // Re-hash every stored document so the page can say, truthfully, whether the
+  // bytes still match the log. Capped so a large ledger cannot stall the page.
+  const submits = blocks.filter((b) => b.type === "SUBMIT").map((b) => b.payload as SubmitPayload);
+  const mismatched: string[] = [];
+  for (const s of submits.slice(0, 40)) {
+    const blob = await storage.getBlob(s.docId);
+    if (!blob || sha256Hex(blob) !== s.cipherHash) mismatched.push(s.docId);
+  }
+
   return {
+    integrity: { checked: Math.min(submits.length, 40), mismatched },
     disclaimer: LEDGER_DISCLAIMER,
     storage: { kind: storage.kind, note: storage.note },
     passphrases: passphraseState(),
