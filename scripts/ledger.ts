@@ -9,7 +9,7 @@
 
 import { blockHash, readChain, verifyChain } from "../lib/ledger/chain";
 import { decryptDocument, deriveParty, encryptDocument, newDocumentKey, sha256Hex, unwrapKey, wrapKeyFor } from "../lib/ledger/crypto";
-import { ensureRegistered, grantAccess, readForAgent, revokeAccess, submitCase, tamperDocument, caseSummaries } from "../lib/ledger";
+import { ensureRegistered, grantAccess, inspectDocument, readForAgent, revokeAccess, submitCase, tamperDocument, caseSummaries } from "../lib/ledger";
 import { getStorage } from "../lib/ledger/storage";
 import { AGENT_ID } from "../lib/ledger/parties";
 import { runGraphToEnd } from "../lib/engine/graph";
@@ -141,6 +141,38 @@ const LABS = [
   ok("fields were extracted from the decrypted text", sourced >= 7, `${sourced} sourced`);
   ok("the suspect product was read through the ledger", /nitrofurantoin/i.test(file.fields.find((f) => f.key === "suspect_drug")?.value ?? ""));
   ok("a route was chosen", file.route !== null, String(file.route));
+
+  /* ---------------------------------------------------------------- */
+  console.log("\nPicking documents across parties");
+  const diary = await submitCase("patient-app", "Urticaria after nitrofurantoin", [
+    { title: "Patient diary extract", kind: "patient_diary", text: "MY HEALTH DIARY\n\n9 Mar - Itchy rash on my chest and back.\n11 Mar - Went to hospital, they stopped the tablet.\n15 Mar - Rash gone." },
+  ]);
+  const chosen = [sub.docIds[0], sub2.docIds[0], diary.docIds[0]];
+  const multi = await readForAgent({ docIds: chosen, label: "Assembled from three parties" });
+  ok("a selection spanning three parties becomes one case", multi.bundle.documents.length === 3, `${multi.bundle.documents.length} documents`);
+  ok("the selection keeps the order it was given", multi.bundle.documents.map((d) => d.id).join() === chosen.join());
+  ok("the chosen label is used", multi.bundle.label === "Assembled from three parties");
+  ok("the blurb names every contributing party", /St Mary's Hospital/.test(multi.bundle.blurb) && /City Diagnostics Lab/.test(multi.bundle.blurb) && /Patient reporting app/.test(multi.bundle.blurb), multi.bundle.blurb);
+  ok("each check says who submitted it and which key opened it", multi.checks.every((c) => !!c.submittedBy && !!c.grantSeq && !!c.epkFingerprint));
+  ok("the two documents were wrapped with different one-off keys", new Set(multi.checks.map((c) => c.epkFingerprint)).size === multi.checks.length);
+
+  const multiFile = await runGraphToEnd(multi.bundle);
+  ok("the graph runs on the assembled case", multiFile.trace.length >= 8);
+  ok("it read all three documents", multiFile.inventory.length === 3, `${multiFile.inventory.length} indexed`);
+
+  await throws("a selection naming a document that is not on the ledger is refused", () => readForAgent({ docIds: ["doc-doesnotexist"] }), /not on the ledger/);
+  await throws("an empty selection is refused", () => readForAgent({ docIds: [] }), /No documents were selected/);
+
+  console.log("\nThe key inspector");
+  const insp = await inspectDocument(sub.docIds[0]);
+  ok("it names the submitting party", insp.submittedByName === "St Mary's Hospital");
+  ok("it lists both key holders", insp.holders.length === 2 && insp.holders.every((h) => h.active), JSON.stringify(insp.holders.map((h) => h.toName)));
+  ok("each holder's wrapping used a different one-off key", insp.holders[0].epkFingerprint !== insp.holders[1].epkFingerprint);
+  ok("the stored hash is checked against the ledger", insp.hashMatches && insp.storedHash === insp.cipherHash);
+  ok("it reports the agent can read the document", insp.agentCanRead);
+  ok("the steps are real, not boilerplate", insp.howItOpens.length === 9 && insp.howItOpens.every((s) => s.ok));
+  ok("step 2 names the grant entry the key came from", /Entry \d+ wrapped this document's key/.test(insp.howItOpens[1].detail), insp.howItOpens[1].detail);
+  ok("the history covers submit, grants and reads", insp.history.some((h) => h.type === "SUBMIT") && insp.history.filter((h) => h.type === "GRANT").length === 2 && insp.history.some((h) => h.type === "ACCESS"));
 
   /* ---------------------------------------------------------------- */
   console.log("\nRevocation");

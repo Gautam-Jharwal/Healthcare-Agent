@@ -29,6 +29,53 @@ without leaving a trace.
 `runGraph`. Extraction, seriousness, routing, the narrative check and the
 reviewer gate behave exactly as before.
 
+## Choosing the documents
+
+Nobody submits "a case". The site submits its note, the lab submits its report,
+the patient's app submits a diary — three separate submissions, three separate
+parties, three separate entries on the log. The case is what a reviewer
+*assembles* from them.
+
+So `/ledger` lets you tick any set of documents, across cases and across
+parties, give the assembly a label, and run the nine agents on exactly that set.
+A document the agent holds no key for cannot be ticked.
+
+This is visible in the output, not just the plumbing: the City lab's report on
+its own is held at **1 of 4** minimum criteria — a lab report names no reporter,
+no event and no suspect product. Tick all three parties' documents and the same
+pipeline reaches **4 of 4**, drafts, and starts a 15-day clock. One screen, and
+the argument for sharing between parties makes itself.
+
+`readForAgent` takes either form:
+
+```ts
+readForAgent({ ledgerCase: "Angioedema after ramipril#146f" })   // as submitted
+readForAgent({ docIds: ["doc-8a3e…", "doc-09be…"], label: "…" }) // assembled
+```
+
+A selection keeps the order it was given, refuses outright if any id is not on
+the ledger, and writes each document's `ACCESS` entry against the case it was
+*submitted* under — so a document's read history stays with the document however
+it is later combined.
+
+## The key inspector
+
+Every document row has a **Keys** button. It answers "which key opens this, and
+how" with this ledger's real values, not an illustration:
+
+* **Who holds a key** — each reader, the one-off public key their copy was
+  wrapped with, the entry that recorded it, and whether it is still usable.
+  The document is encrypted once; the key is wrapped per reader, so a reader
+  can be added or removed without re-encrypting anything.
+* **The nine steps** — verify the log → find the grant → re-hash the stored
+  bytes → rebuild the agent's key from its passphrase → X25519 → HKDF → unwrap
+  → AES-GCM decrypt → write `ACCESS`. Each step carries the real entry number,
+  fingerprint or hash, and turns red at the step that would actually fail.
+* **The document's whole history** — every submit, grant, revoke and read.
+
+Revoke a key and reopen the panel: step 2 goes red and says who withheld it.
+Alter the stored bytes and step 3 goes red with both hashes side by side.
+
 ## The log
 
 A block is `{ seq, at, type, actor, payload, prevHash, hash, sig }`.
@@ -47,6 +94,12 @@ Genesis `prevHash` is 64 zeros. Five block types:
 | `GRANT` | the submitting party | the document key, wrapped for one reader |
 | `REVOKE` | the submitting party | that reader's access, withdrawn |
 | `ACCESS` | the agent | that it read a document, and why |
+
+The API is `GET /api/ledger` for the whole state, `GET /api/ledger?doc=<id>` for
+one document's key story, and `POST /api/ledger` for submit / grant / revoke /
+tamper / reset. `POST /api/run` accepts `{ ledgerCase }` or
+`{ ledgerDocIds, ledgerLabel }` and decrypts server-side, so plaintext never
+reaches the browser.
 
 **No document text is ever on the log** — only the hash of the ciphertext and
 wrapped keys. The ciphertext itself lives in the blob store beside the log.
@@ -125,7 +178,7 @@ It does **not** prove:
 ## Running it
 
 ```bash
-npm run test:ledger    # 39 checks: crypto, refusals, tampering, a full pipeline run
+npm run test:ledger    # 57 checks: crypto, selection, key inspector, refusals, tampering
 npm run dev            # then open /ledger
 ```
 

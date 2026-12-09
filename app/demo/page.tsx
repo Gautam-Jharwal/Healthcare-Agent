@@ -15,7 +15,7 @@ type Routing = { after: string; condition: string; chose: "draft" | "escalate" |
 type LedgerRunInfo = {
   ledgerCase: string;
   documents: { docId: string; title: string; kind: DocKind }[];
-  checks: { docId: string; title: string; cipherHash: string; hashMatched: boolean }[];
+  checks: { docId: string; title: string; submittedBy: string; cipherHash: string; hashMatched: boolean; grantSeq: number | null; epkFingerprint: string | null }[];
   denied: { docId: string; title: string; reason: string }[];
   accessBlocks: number[];
 };
@@ -180,7 +180,7 @@ export default function Workbench() {
   const [chainOk, setChainOk] = useState<string | null>(null);
   const [tab, setTab] = useState<"query" | "letter">("query");
   const [drawer, setDrawer] = useState<{ docId: string; page: number; quotes: string[] } | null>(null);
-  const lastBundle = useRef<{ caseId?: string; uploaded?: DraftDoc[]; ledgerCase?: string } | null>(null);
+  const lastBundle = useRef<{ caseId?: string; uploaded?: DraftDoc[]; ledgerCase?: string; ledgerDocIds?: string[]; ledgerLabel?: string } | null>(null);
 
   /** Cases waiting on the shared ledger, and what the ledger reported for this run. */
   const [ledgerCases, setLedgerCases] = useState<LedgerCaseSummary[]>([]);
@@ -213,16 +213,20 @@ export default function Workbench() {
     return auditQueue.current;
   }, []);
 
-  async function run(opts: { caseId?: string; uploaded?: DraftDoc[]; ledgerCase?: string; reviews?: Record<string, ReviewAction> }) {
+  async function run(opts: { caseId?: string; uploaded?: DraftDoc[]; ledgerCase?: string; ledgerDocIds?: string[]; ledgerLabel?: string; reviews?: Record<string, ReviewAction> }) {
     setRunning(true); setTrace([]); setRouting(null); setFile(null); setDone(false); setError(null);
     setDecision(null); setAttested(false); setEditing(null); setTab("query"); setLedgerInfo(null);
-    lastBundle.current = { caseId: opts.caseId, uploaded: opts.uploaded, ledgerCase: opts.ledgerCase };
+    lastBundle.current = { caseId: opts.caseId, uploaded: opts.uploaded, ledgerCase: opts.ledgerCase, ledgerDocIds: opts.ledgerDocIds, ledgerLabel: opts.ledgerLabel };
     const body: Record<string, unknown> = { reviews: opts.reviews ?? {} };
     let key = opts.caseId ?? "";
-    if (opts.ledgerCase) {
+    if (opts.ledgerCase || opts.ledgerDocIds?.length) {
       // The server decrypts from the ledger; the browser never sees the text.
-      key = opts.ledgerCase;
-      body.ledgerCase = opts.ledgerCase;
+      key = opts.ledgerCase ?? "ledger-selection";
+      if (opts.ledgerCase) body.ledgerCase = opts.ledgerCase;
+      else {
+        body.ledgerDocIds = opts.ledgerDocIds;
+        if (opts.ledgerLabel) body.ledgerLabel = opts.ledgerLabel;
+      }
     } else if (opts.uploaded) {
       const id = uploadId ?? `UPLOAD-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
       setUploadId(id);
@@ -261,7 +265,7 @@ export default function Workbench() {
       if (final) {
         setRunMode({ mode: final.mode, model: final.modelVersion });
         setOutcomes((o) => ({ ...o, [final!.caseId]: { level: final!.riskRank?.level ?? "", route: final!.route ?? "" } }));
-        if (opts.ledgerCase) {
+        if (opts.ledgerCase || opts.ledgerDocIds?.length) {
           await log(final.caseId, "Shared ledger", "Documents pulled from the ledger", `${final.documents.length} document(s) decrypted after a chain, hash and access check; an ACCESS entry was written for each`);
           loadLedger();
         }
@@ -295,18 +299,33 @@ export default function Workbench() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // A link from the ledger page: /demo?ledger=<case>. Read from the URL rather
-  // than useSearchParams so the page needs no Suspense boundary.
+  /** Runs the agents on documents a reviewer picked, possibly across parties. */
+  const pickLedgerDocs = useCallback((docIds: string[], label?: string) => {
+    setComposing(false);
+    setSelected(null);
+    setApplied({}); setPending({});
+    run({ ledgerDocIds: docIds, ledgerLabel: label });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Links from the ledger page: /demo?ledger=<case> for a whole case, or
+  // /demo?ledgerDocs=a,b,c&label=… for a hand-picked set. Read from the URL
+  // rather than useSearchParams so the page needs no Suspense boundary.
   const autoRan = useRef(false);
   useEffect(() => {
     loadLedger();
     if (autoRan.current) return;
     autoRan.current = true;
     try {
-      const id = new URLSearchParams(window.location.search).get("ledger");
-      if (id) pickLedgerCase(id);
+      const q = new URLSearchParams(window.location.search);
+      const docs = (q.get("ledgerDocs") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+      if (docs.length) pickLedgerDocs(docs, q.get("label") ?? undefined);
+      else {
+        const id = q.get("ledger");
+        if (id) pickLedgerCase(id);
+      }
     } catch {}
-  }, [loadLedger, pickLedgerCase]);
+  }, [loadLedger, pickLedgerCase, pickLedgerDocs]);
 
   function runComposer() {
     const usable = docs.filter((d) => (d.pages?.join("") ?? d.text).trim().length > 0);
@@ -390,7 +409,7 @@ export default function Workbench() {
     for (const [k, v] of Object.entries(pending)) all[k] = { ...v, at: v.at ?? new Date().toISOString() } as ReviewAction;
     setApplied(all); setPending({});
     const lb = lastBundle.current;
-    run({ caseId: lb?.uploaded || lb?.ledgerCase ? undefined : lb?.caseId, uploaded: lb?.uploaded, ledgerCase: lb?.ledgerCase, reviews: all });
+    run({ caseId: lb?.uploaded || lb?.ledgerCase || lb?.ledgerDocIds ? undefined : lb?.caseId, uploaded: lb?.uploaded, ledgerCase: lb?.ledgerCase, ledgerDocIds: lb?.ledgerDocIds, ledgerLabel: lb?.ledgerLabel, reviews: all });
   }
 
   async function approve() {
@@ -662,16 +681,24 @@ ${file.narrative ? `<h2>Narrative</h2><div class="narr">${esc(file.narrative)}</
                   <thead>
                     <tr>
                       <th style={{ textAlign: "left" }}>Document</th>
-                      <th style={{ textAlign: "left" }}>Hash recorded on the ledger</th>
-                      <th>Stored bytes match</th>
+                      <th style={{ textAlign: "left" }}>Submitted by</th>
+                      <th style={{ textAlign: "left" }}>Hash on the ledger</th>
+                      <th>Bytes match</th>
+                      <th style={{ textAlign: "left" }}>Opened with the key from</th>
                     </tr>
                   </thead>
                   <tbody>
                     {ledgerInfo.checks.map((c) => (
                       <tr key={c.docId}>
                         <td style={{ textAlign: "left" }}>{c.title}</td>
+                        <td style={{ textAlign: "left" }} className="small">{c.submittedBy}</td>
                         <td style={{ textAlign: "left" }}><code className="fp" title={c.cipherHash}>{c.cipherHash.slice(0, 16)}…</code></td>
                         <td className={c.hashMatched ? "ok" : "no"}>{c.hashMatched ? "✓" : "✗"}</td>
+                        <td style={{ textAlign: "left" }} className="small">
+                          {c.grantSeq ? (
+                            <>entry {c.grantSeq} · <code className="fp" title="The one-off public key this wrapping was made with">{c.epkFingerprint}</code></>
+                          ) : "—"}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

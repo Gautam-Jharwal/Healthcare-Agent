@@ -52,15 +52,17 @@ export async function POST(req: NextRequest) {
   let bundle: CaseBundle | undefined;
   const uploaded = body.uploaded as { title?: string; kind?: string; text?: string; pages?: string[] }[] | undefined;
   const ledgerCase = typeof body.ledgerCase === "string" ? body.ledgerCase : null;
+  const ledgerDocIds = Array.isArray(body.ledgerDocIds) ? body.ledgerDocIds.map(String).slice(0, LIMITS.docs) : null;
+  const ledgerLabel = typeof body.ledgerLabel === "string" ? body.ledgerLabel.slice(0, 80) : undefined;
   let ledgerRead: Awaited<ReturnType<typeof readForAgent>> | null = null;
 
-  if (ledgerCase) {
+  if (ledgerCase || ledgerDocIds?.length) {
     // The documents are decrypted here, on the server, and never travel to the
     // browser. readForAgent verifies the chain, checks the stored bytes against
     // the hash on the ledger, requires an active grant to the agent, and writes
     // an ACCESS block. Any of those failing throws, and no run starts.
     try {
-      ledgerRead = await readForAgent(ledgerCase);
+      ledgerRead = await readForAgent(ledgerCase ? { ledgerCase } : { docIds: ledgerDocIds!, label: ledgerLabel });
       bundle = ledgerRead.bundle;
     } catch (e) {
       return bad(e instanceof Error ? e.message : "the ledger could not be read", 409);
@@ -106,7 +108,7 @@ export async function POST(req: NextRequest) {
         ...(ledgerRead
           ? {
               ledger: {
-                ledgerCase,
+                ledgerCase: ledgerCase ?? ledgerRead.bundle.id,
                 documents: ledgerRead.bundle.documents.map((d) => ({ docId: d.id, title: d.title, kind: d.kind })),
                 checks: ledgerRead.checks,
                 denied: ledgerRead.denied,

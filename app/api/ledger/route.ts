@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import {
   ensureRegistered,
   grantAccess,
+  inspectDocument,
   ledgerState,
   revokeAccess,
   submitCase,
@@ -25,9 +26,14 @@ function bad(message: string, status = 400) {
   return Response.json({ error: message }, { status });
 }
 
-/** GET /api/ledger → parties, cases, every block, and whether the chain verifies. */
-export async function GET() {
+/**
+ * GET /api/ledger            → parties, cases, every block, chain status
+ * GET /api/ledger?doc=<id>   → which key opens that document, and every step
+ */
+export async function GET(req: NextRequest) {
   try {
+    const doc = req.nextUrl.searchParams.get("doc");
+    if (doc) return Response.json(await inspectDocument(doc));
     await ensureRegistered();
     return Response.json(await ledgerState());
   } catch (e) {

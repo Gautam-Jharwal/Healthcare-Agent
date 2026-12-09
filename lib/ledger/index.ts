@@ -177,22 +177,58 @@ export async function revokeAccess(docId: string, to: string, reason?: string, s
 export interface AgentRead {
   bundle: CaseBundle;
   denied: { docId: string; title: string; reason: string }[];
-  checks: { docId: string; title: string; cipherHash: string; hashMatched: boolean }[];
+  checks: {
+    docId: string;
+    title: string;
+    submittedBy: string;
+    cipherHash: string;
+    hashMatched: boolean;
+    /** Which GRANT entry held the key the agent used, and the ephemeral key it was wrapped with. */
+    grantSeq: number | null;
+    epkFingerprint: string | null;
+  }[];
   accessBlocks: number[];
 }
 
 /**
- * Builds a CaseBundle for the pipeline out of the ledger.
+ * What the agent is asked to read: a whole case as submitted, or a set of
+ * documents chosen by hand — which is how a real case is assembled, since the
+ * site, the lab and the patient each submit separately and nobody submits
+ * "the case".
+ */
+export type ReadTarget = string | { ledgerCase: string } | { docIds: string[]; label?: string };
+
+/** The GRANT entry that currently gives `reader` a key for `docId`. */
+function activeGrant(chain: Block[], docId: string, reader: string): { seq: number; key: GrantPayload["key"] } | null {
+  let found: { seq: number; key: GrantPayload["key"] } | null = null;
+  for (const b of chain) {
+    if (b.type === "GRANT") {
+      const p = b.payload as GrantPayload;
+      if (p.docId === docId && p.to === reader) found = { seq: b.seq, key: p.key };
+    } else if (b.type === "REVOKE") {
+      const p = b.payload as RevokePayload;
+      if (p.docId === docId && p.to === reader) found = null;
+    }
+  }
+  return found;
+}
+
+/**
+ * Builds a CaseBundle for the pipeline out of the ledger, from a whole case or
+ * from a hand-picked set of documents.
  *
  * Order matters and each step can refuse:
  *   1. verify the whole chain — a broken chain stops everything,
- *   2. find the case's submissions,
+ *   2. resolve the documents asked for,
  *   3. require an active grant to the agent for each one,
  *   4. re-hash the stored blob and compare it with the ledger,
  *   5. unwrap the key and decrypt,
  *   6. write an ACCESS block for every document actually read.
  */
-export async function readForAgent(ledgerCase: string, purpose = "ICSR case processing", storage: LedgerStorage = getStorage()): Promise<AgentRead> {
+export async function readForAgent(target: ReadTarget, purpose = "ICSR case processing", storage: LedgerStorage = getStorage()): Promise<AgentRead> {
+  const byCase = typeof target === "string" ? target : "ledgerCase" in target ? target.ledgerCase : null;
+  const pickedIds = typeof target === "string" || "ledgerCase" in target ? null : target.docIds;
+  const pickedLabel = typeof target === "string" || "ledgerCase" in target ? undefined : target.label;
   const chain = await readChain(storage);
   const status = verifyChain(chain);
   if (!status.ok)
@@ -200,11 +236,33 @@ export async function readForAgent(ledgerCase: string, purpose = "ICSR case proc
       `The ledger does not verify (${status.problem?.reason ?? "unknown problem"}). No document was read and the pipeline was not started.`,
     );
 
-  const submits = chain
-    .filter((b) => b.type === "SUBMIT" && (b.payload as SubmitPayload).ledgerCase === ledgerCase)
-    .map((b) => ({ ...(b.payload as SubmitPayload), submittedAt: b.at }));
-  if (!submits.length) throw new Error(`No documents are recorded on the ledger for case "${ledgerCase}".`);
+  const all = chain
+    .filter((b) => b.type === "SUBMIT")
+    .map((b) => ({ ...(b.payload as SubmitPayload), submittedAt: b.at, submittedBy: b.actor }));
 
+  let submits: typeof all;
+  let bundleId: string;
+  let label: string;
+
+  if (byCase) {
+    submits = all.filter((s) => s.ledgerCase === byCase);
+    if (!submits.length) throw new Error(`No documents are recorded on the ledger for case "${byCase}".`);
+    bundleId = byCase;
+    label = submits[0].caseLabel;
+  } else {
+    // Keep the order the caller chose, and refuse quietly-wrong input rather
+    // than silently processing a smaller case than the reviewer selected.
+    const wanted = pickedIds!;
+    submits = wanted.map((id) => all.find((s) => s.docId === id)).filter((s): s is (typeof all)[number] => !!s);
+    const missing = wanted.filter((id) => !all.some((s) => s.docId === id));
+    if (missing.length) throw new Error(`${missing.length} selected document(s) are not on the ledger: ${missing.join(", ")}.`);
+    if (!submits.length) throw new Error("No documents were selected.");
+    const labels = [...new Set(submits.map((s) => s.caseLabel))];
+    label = pickedLabel?.trim() || (labels.length === 1 ? labels[0] : `${submits.length} selected documents`);
+    bundleId = `${label}#${sha256Hex(wanted.join("|")).slice(0, 4)}`;
+  }
+
+  const partyName = (id: string) => partiesOf(chain).find((p) => p.id === id)?.name ?? id;
   const agentKeys = keysFor(AGENT_ID);
   const documents: CaseDocument[] = [];
   const denied: AgentRead["denied"] = [];
@@ -212,9 +270,13 @@ export async function readForAgent(ledgerCase: string, purpose = "ICSR case proc
   const accessBlocks: number[] = [];
 
   for (const s of submits) {
-    const access = accessFor(chain, s.docId, AGENT_ID);
-    if (!access.granted || !access.key) {
-      denied.push({ docId: s.docId, title: s.title, reason: "access to this document has been revoked for the agent" });
+    const grant = activeGrant(chain, s.docId, AGENT_ID);
+    if (!grant) {
+      denied.push({
+        docId: s.docId,
+        title: s.title,
+        reason: `${partyName(s.submittedBy)} has not granted the agent a key, or has revoked it`,
+      });
       continue;
     }
 
@@ -223,13 +285,21 @@ export async function readForAgent(ledgerCase: string, purpose = "ICSR case proc
 
     const actual = sha256Hex(blob);
     const hashMatched = actual === s.cipherHash;
-    checks.push({ docId: s.docId, title: s.title, cipherHash: s.cipherHash, hashMatched });
+    checks.push({
+      docId: s.docId,
+      title: s.title,
+      submittedBy: partyName(s.submittedBy),
+      cipherHash: s.cipherHash,
+      hashMatched,
+      grantSeq: grant.seq,
+      epkFingerprint: fingerprint(grant.key.epk),
+    });
     if (!hashMatched)
       throw new Error(
         `The stored bytes of "${s.title}" no longer matches the hash recorded on the ledger. Pipeline halted. Recorded ${s.cipherHash.slice(0, 16)}…, found ${actual.slice(0, 16)}….`,
       );
 
-    const key = unwrapKey(access.key, agentKeys.boxPrivate);
+    const key = unwrapKey(grant.key, agentKeys.boxPrivate);
     const text = decryptDocument(blob, key);
 
     documents.push({
@@ -242,23 +312,186 @@ export async function readForAgent(ledgerCase: string, purpose = "ICSR case proc
   }
 
   if (!documents.length)
-    throw new Error(`The agent has no active grant for any document in "${ledgerCase}", so there is nothing it is allowed to read.`);
+    throw new Error(
+      byCase
+        ? `The agent has no active grant for any document in "${byCase}", so there is nothing it is allowed to read.`
+        : "The agent holds no key for any of the selected documents, so there is nothing it is allowed to read.",
+    );
 
+  // The ACCESS entry names the case the document was submitted under, so a
+  // document's read history stays with it however it was later selected.
   for (const d of documents) {
-    const payload: AccessPayload = { docId: d.id, ledgerCase, purpose };
+    const s = submits.find((x) => x.docId === d.id)!;
+    const payload: AccessPayload = { docId: d.id, ledgerCase: s.ledgerCase, purpose };
     const b = await appendBlock(storage, agentKeys, "ACCESS", payload);
     accessBlocks.push(b.seq);
   }
 
-  const label = submits[0].caseLabel;
+  const parties = [...new Set(submits.map((s) => partyName(s.submittedBy)))];
   const bundle: CaseBundle = {
-    id: ledgerCase,
+    id: bundleId,
     label,
-    blurb: `Pulled from the shared ledger: ${documents.length} document(s) decrypted after a hash and access check. No reference answer, so accuracy is not scored.`,
+    blurb: `Pulled from the shared ledger: ${documents.length} document(s) from ${parties.length} part${parties.length === 1 ? "y" : "ies"} (${parties.join(", ")}), decrypted after a hash and access check. No reference answer, so accuracy is not scored.`,
     set: "upload",
     documents,
   };
   return { bundle, denied, checks, accessBlocks };
+}
+
+/* ------------------------------------------------------------------ */
+/* Key inspector                                                      */
+/* ------------------------------------------------------------------ */
+
+export interface KeyHolder {
+  to: string;
+  toName: string;
+  seq: number;
+  at: string;
+  /** The one-off key this wrapping was made with. Different for every grant. */
+  epkFingerprint: string;
+  active: boolean;
+}
+
+export interface DocumentInspection {
+  docId: string;
+  title: string;
+  kind: DocKind;
+  ledgerCase: string;
+  caseLabel: string;
+  submittedBy: string;
+  submittedByName: string;
+  submittedAt: string;
+  bytes: number;
+  cipherHash: string;
+  storedHash: string | null;
+  hashMatches: boolean;
+  agentCanRead: boolean;
+  holders: KeyHolder[];
+  history: { seq: number; at: string; type: string; actorName: string; detail: string }[];
+  /** The actual sequence of operations, with this document's real values in it. */
+  howItOpens: { step: string; detail: string; ok: boolean }[];
+}
+
+/**
+ * Explains, for one document, exactly which key opens it and what the agent
+ * does to get at the text. Every fingerprint and hash below is read off this
+ * ledger, not illustrative.
+ */
+export async function inspectDocument(docId: string, storage: LedgerStorage = getStorage()): Promise<DocumentInspection> {
+  const chain = await readChain(storage);
+  const status = verifyChain(chain);
+  const submitBlock = chain.find((b) => b.type === "SUBMIT" && (b.payload as SubmitPayload).docId === docId);
+  if (!submitBlock) throw new Error(`Document "${docId}" is not on the ledger.`);
+  const s = submitBlock.payload as SubmitPayload;
+
+  const registered = partiesOf(chain);
+  const nameOf = (id: string) => registered.find((p) => p.id === id)?.name ?? id;
+
+  const holders: KeyHolder[] = [];
+  const history: DocumentInspection["history"] = [];
+  for (const b of chain) {
+    const p = b.payload as GrantPayload & RevokePayload & AccessPayload;
+    if (p?.docId !== docId) continue;
+    if (b.type === "SUBMIT")
+      history.push({ seq: b.seq, at: b.at, type: b.type, actorName: nameOf(b.actor), detail: `submitted "${s.title}", ${s.bytes} encrypted bytes` });
+    if (b.type === "GRANT") {
+      const i = holders.findIndex((h) => h.to === p.to);
+      const entry: KeyHolder = { to: p.to, toName: nameOf(p.to), seq: b.seq, at: b.at, epkFingerprint: fingerprint(p.key.epk), active: true };
+      if (i >= 0) holders[i] = entry;
+      else holders.push(entry);
+      history.push({ seq: b.seq, at: b.at, type: b.type, actorName: nameOf(b.actor), detail: `wrapped the document key for ${nameOf(p.to)}` });
+    }
+    if (b.type === "REVOKE") {
+      const i = holders.findIndex((h) => h.to === p.to);
+      if (i >= 0) holders[i] = { ...holders[i], active: false, seq: b.seq, at: b.at };
+      history.push({ seq: b.seq, at: b.at, type: b.type, actorName: nameOf(b.actor), detail: `revoked ${nameOf(p.to)}'s key${p.reason ? ` — ${p.reason}` : ""}` });
+    }
+    if (b.type === "ACCESS")
+      history.push({ seq: b.seq, at: b.at, type: b.type, actorName: nameOf(b.actor), detail: `read it for ${p.purpose}` });
+  }
+
+  const blob = await storage.getBlob(docId);
+  const storedHash = blob ? sha256Hex(blob) : null;
+  const hashMatches = storedHash === s.cipherHash;
+  const grant = activeGrant(chain, docId, AGENT_ID);
+  const agentBox = registered.find((p) => p.id === AGENT_ID)?.boxPublicKey;
+
+  const howItOpens: DocumentInspection["howItOpens"] = [
+    {
+      step: "1 · Verify the whole log",
+      detail: status.ok
+        ? `${status.blocks} entries check out: order, hash links, signatures and who may grant what.`
+        : `The log does not verify — ${status.problem?.reason}. Nothing is read.`,
+      ok: status.ok,
+    },
+    {
+      step: "2 · Find a key the agent may use",
+      detail: grant
+        ? `Entry ${grant.seq} wrapped this document's key for the SURE agent, using one-off key ${fingerprint(grant.key.epk)}.`
+        : `${nameOf(submitBlock.actor)} has not granted the agent a key, or has revoked it. The agent cannot open this document.`,
+      ok: !!grant,
+    },
+    {
+      step: "3 · Re-hash the stored bytes",
+      detail: !blob
+        ? "The stored document is missing."
+        : hashMatches
+          ? `sha256 of the stored ciphertext is ${s.cipherHash.slice(0, 20)}…, matching what entry ${submitBlock.seq} recorded.`
+          : `Recorded ${s.cipherHash.slice(0, 16)}…, found ${storedHash?.slice(0, 16)}…. The run halts here.`,
+      ok: hashMatches,
+    },
+    {
+      step: "4 · Rebuild the agent's own key",
+      detail: `scrypt(SURE_AGENT_PASSPHRASE, "sure-ledger|${AGENT_ID}|box") gives the agent's X25519 private key${agentBox ? `, whose public half is ${fingerprint(agentBox)}` : ""}. It is derived for this request and then discarded.`,
+      ok: true,
+    },
+    {
+      step: "5 · Agree a shared secret",
+      detail: grant
+        ? `X25519 between that private key and the one-off public key ${fingerprint(grant.key.epk)} from entry ${grant.seq}. Only the agent's key produces the same secret.`
+        : "Skipped: no key to agree against.",
+      ok: !!grant,
+    },
+    {
+      step: "6 · Derive the wrapping key",
+      detail: "HKDF-SHA256 over that shared secret, salted with both public keys, gives the AES key that the document key was wrapped under.",
+      ok: !!grant,
+    },
+    {
+      step: "7 · Unwrap the document key",
+      detail: "AES-256-GCM opens the 32-byte key that this document — and no other — was encrypted with at submission.",
+      ok: !!grant,
+    },
+    {
+      step: "8 · Decrypt the document",
+      detail: `AES-256-GCM over the stored blob, laid out iv(12) | tag(16) | ciphertext(${Math.max(s.bytes - 28, 0)}). The tag fails if a single byte was altered.`,
+      ok: !!grant && hashMatches,
+    },
+    {
+      step: "9 · Record the read",
+      detail: "An ACCESS entry is appended, signed by the agent, naming the document and why it was opened.",
+      ok: true,
+    },
+  ];
+
+  return {
+    docId,
+    title: s.title,
+    kind: s.kind,
+    ledgerCase: s.ledgerCase,
+    caseLabel: s.caseLabel,
+    submittedBy: submitBlock.actor,
+    submittedByName: nameOf(submitBlock.actor),
+    submittedAt: submitBlock.at,
+    bytes: s.bytes,
+    cipherHash: s.cipherHash,
+    storedHash,
+    hashMatches,
+    agentCanRead: !!grant && hashMatches && status.ok,
+    holders,
+    history,
+    howItOpens,
+  };
 }
 
 /* ------------------------------------------------------------------ */

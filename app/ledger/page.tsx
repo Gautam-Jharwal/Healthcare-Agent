@@ -1,10 +1,81 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import Header from "@/components/Header";
 import { DOC_KIND_LABEL, type DocKind } from "@/lib/cases";
 import type { LedgerCaseSummary } from "@/lib/ledger/types";
+import type { DocumentInspection } from "@/lib/ledger";
+
+type Inspection = DocumentInspection;
+
+/**
+ * Which key opens one document, and every step the agent takes to get at the
+ * text. Every fingerprint and hash shown here is read off the ledger.
+ */
+function KeyPanel({ docId, data, loading }: { docId: string; data: Inspection | null; loading: boolean }) {
+  if (loading) return <p className="small muted" style={{ marginTop: 10 }}>Reading the ledger for {docId}…</p>;
+  if (!data) return null;
+  return (
+    <div className="key-panel">
+      <div className="row head">
+        <div>
+          <b>How the agent opens “{data.title}”</b>
+          <div className="small muted">
+            Submitted by {data.submittedByName} · {data.bytes.toLocaleString()} encrypted bytes ·{" "}
+            {data.agentCanRead ? "the agent can open this now" : "the agent cannot open this"}
+          </div>
+        </div>
+        <span className={`chip ${data.agentCanRead ? "st-sourced" : "st-conflict"}`}>{data.agentCanRead ? "readable" : "not readable"}</span>
+      </div>
+
+      <h4 className="kp-h">Who holds a key</h4>
+      <p className="small muted">
+        The document itself is encrypted once, under a random key made at submission. That key is then wrapped separately for each reader, so a
+        reader can be added or removed without re-encrypting the document. A wrapping only opens with that reader&apos;s own key.
+      </p>
+      <table className="matrix ledger-table">
+        <thead>
+          <tr>
+            <th style={{ textAlign: "left" }}>Reader</th>
+            <th style={{ textAlign: "left" }}>Wrapped with one-off key</th>
+            <th style={{ textAlign: "left" }}>Recorded at</th>
+            <th>Usable now</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.holders.map((h) => (
+            <tr key={h.to}>
+              <td style={{ textAlign: "left" }}>{h.toName}</td>
+              <td style={{ textAlign: "left" }}><code className="fp">{h.epkFingerprint}</code></td>
+              <td style={{ textAlign: "left" }}>entry {h.seq}</td>
+              <td className={h.active ? "ok" : "no"}>{h.active ? "yes" : "revoked"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <h4 className="kp-h">The steps, with this document&apos;s real values</h4>
+      <ol className="kp-steps">
+        {data.howItOpens.map((s) => (
+          <li key={s.step} className={s.ok ? "ok" : "no"}>
+            <b>{s.step}</b>
+            <span>{s.detail}</span>
+          </li>
+        ))}
+      </ol>
+
+      <h4 className="kp-h">Everything the log says about this document</h4>
+      <ul className="kp-hist">
+        {data.history.map((h) => (
+          <li key={h.seq}>
+            <span className="muted">entry {h.seq}</span> · <b>{h.type}</b> · {h.actorName} {h.detail}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 type PartyView = { id: string; name: string; role: string; about: string; signFingerprint: string; boxFingerprint: string; registered: boolean };
 type BlockView = { seq: number; at: string; type: string; actor: string; actorName: string; hash: string; prevHash: string; sig: string; summary: string };
@@ -126,6 +197,44 @@ export default function LedgerPage() {
   const [caseLabel, setCaseLabel] = useState("");
   const [docs, setDocs] = useState<DraftDoc[]>([{ ...BLANK }]);
   const [showBlocks, setShowBlocks] = useState(false);
+
+  /** Documents ticked for the agents to work on, and the key inspector. */
+  const [selected, setSelected] = useState<string[]>([]);
+  const [assembleLabel, setAssembleLabel] = useState("");
+  const [inspectId, setInspectId] = useState<string | null>(null);
+  const [inspection, setInspection] = useState<Inspection | null>(null);
+  const [inspectBusy, setInspectBusy] = useState(false);
+
+  const allDocs = useMemo(
+    () => (state?.cases ?? []).flatMap((c) => c.docs.map((d) => ({ ...d, ledgerCase: c.ledgerCase, caseLabel: c.caseLabel, sourceName: c.sourceName }))),
+    [state],
+  );
+  const picked = useMemo(() => selected.map((id) => allDocs.find((d) => d.docId === id)).filter((d): d is (typeof allDocs)[number] => !!d), [selected, allDocs]);
+  const pickedParties = useMemo(() => [...new Set(picked.map((d) => d.sourceName))], [picked]);
+  const defaultAssembleLabel = useMemo(() => {
+    const labels = [...new Set(picked.map((d) => d.caseLabel))];
+    return labels.length === 1 ? labels[0] : `${picked.length} selected documents`;
+  }, [picked]);
+
+  const toggleOne = (id: string) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+  const toggleMany = (ids: string[]) =>
+    setSelected((s) => (ids.every((i) => s.includes(i)) ? s.filter((x) => !ids.includes(x)) : [...new Set([...s, ...ids])]));
+
+  async function inspect(docId: string) {
+    if (inspectId === docId) { setInspectId(null); setInspection(null); return; }
+    setInspectId(docId); setInspection(null); setInspectBusy(true);
+    try {
+      const r = await fetch(`/api/ledger?doc=${encodeURIComponent(docId)}`, { cache: "no-store" });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? "That document could not be inspected.");
+      setInspection(j as Inspection);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "That document could not be inspected.");
+      setInspectId(null);
+    } finally {
+      setInspectBusy(false);
+    }
+  }
 
   const load = useCallback(async () => {
     try {
@@ -342,8 +451,44 @@ export default function LedgerPage() {
 
         {/* ---------------------------------------------------------- cases */}
         <section style={{ marginTop: 30 }}>
-          <h2 style={{ fontSize: 20, marginBottom: 10 }}>Cases on the ledger</h2>
-          {!state?.cases.length && <p className="small muted">Nothing submitted yet. Submit a case above, then analyse it.</p>}
+          <h2 style={{ fontSize: 20, marginBottom: 6 }}>Documents on the ledger</h2>
+          <p className="small muted" style={{ marginBottom: 10 }}>
+            Tick the documents the agent should work from. A real case is rarely submitted by one party — the site, the lab and the patient each
+            submit their own part — so a selection may cross cases and parties, and the nine agents then treat the chosen documents as one case.
+            A document the agent holds no key for cannot be selected.
+          </p>
+
+          {/* selection tray */}
+          <div className="ledger-tray" aria-live="polite">
+            {picked.length === 0 ? (
+              <span className="small muted">No documents selected. Tick one or more below, or run a whole case as it was submitted.</span>
+            ) : (
+              <>
+                <div className="grow">
+                  <b>{picked.length} document{picked.length === 1 ? "" : "s"} selected</b>
+                  <div className="small muted">
+                    from {pickedParties.length} part{pickedParties.length === 1 ? "y" : "ies"} ({pickedParties.join(", ")}):{" "}
+                    {picked.map((d) => d.title).join(" · ")}
+                  </div>
+                </div>
+                <label className="field">
+                  <span className="small muted">Label for the assembled case</span>
+                  <input type="text" value={assembleLabel} placeholder={defaultAssembleLabel} onChange={(e) => setAssembleLabel(e.target.value)} />
+                </label>
+                <span className="row tight">
+                  <button className="btn sm ghost" onClick={() => setSelected([])}>Clear</button>
+                  <Link
+                    className="btn primary"
+                    href={`/demo?ledgerDocs=${encodeURIComponent(picked.map((d) => d.docId).join(","))}${assembleLabel.trim() ? `&label=${encodeURIComponent(assembleLabel.trim())}` : ""}`}
+                  >
+                    Run the agents on these {picked.length}
+                  </Link>
+                </span>
+              </>
+            )}
+          </div>
+
+          {!state?.cases.length && <p className="small muted">Nothing submitted yet. Submit a case above, then select its documents.</p>}
           {state?.cases.map((c) => (
             <div className="ledger-case" key={c.ledgerCase}>
               <div className="row head">
@@ -354,9 +499,12 @@ export default function LedgerPage() {
                     {c.reads === 0 ? "never read by the agent" : `read by the agent ${c.reads} time${c.reads === 1 ? "" : "s"}`}
                   </div>
                 </div>
-                <div className="row">
+                <div className="row tight">
+                  <button className="btn sm ghost" onClick={() => toggleMany(c.docs.filter((d) => d.agentAccess === "granted").map((d) => d.docId))} disabled={c.readable === 0}>
+                    {c.docs.filter((d) => d.agentAccess === "granted").every((d) => selected.includes(d.docId)) && c.readable > 0 ? "Deselect all" : "Select all"}
+                  </button>
                   {c.readable > 0 ? (
-                    <Link className="btn sm primary" href={`/demo?ledger=${encodeURIComponent(c.ledgerCase)}`}>Analyse in SURE</Link>
+                    <Link className="btn sm" href={`/demo?ledger=${encodeURIComponent(c.ledgerCase)}`} title="Run every document in this case, as it was submitted">Run whole case</Link>
                   ) : (
                     <span className="chip st-gap">no document the agent may read</span>
                   )}
@@ -365,6 +513,7 @@ export default function LedgerPage() {
               <table className="matrix ledger-table">
                 <thead>
                   <tr>
+                    <th style={{ width: 34 }}><span className="sr-only">Select</span></th>
                     <th style={{ textAlign: "left" }}>Document</th>
                     <th style={{ textAlign: "left" }}>Type</th>
                     <th>Encrypted size</th>
@@ -374,7 +523,17 @@ export default function LedgerPage() {
                 </thead>
                 <tbody>
                   {c.docs.map((d) => (
-                    <tr key={d.docId}>
+                    <tr key={d.docId} className={selected.includes(d.docId) ? "picked" : undefined}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${d.title}`}
+                          checked={selected.includes(d.docId)}
+                          disabled={d.agentAccess !== "granted"}
+                          title={d.agentAccess !== "granted" ? "The agent holds no key for this document" : "Include this document in the case the agents work on"}
+                          onChange={() => toggleOne(d.docId)}
+                        />
+                      </td>
                       <td style={{ textAlign: "left" }}>
                         {d.title}
                         <div className="small muted"><code>{d.docId}</code></div>
@@ -386,6 +545,9 @@ export default function LedgerPage() {
                       </td>
                       <td>
                         <span className="row tight">
+                          <button className="btn sm ghost" onClick={() => inspect(d.docId)} aria-expanded={inspectId === d.docId}>
+                            {inspectId === d.docId ? "Hide keys" : "Keys"}
+                          </button>
                           {d.agentAccess === "granted" ? (
                             <button className="btn sm ghost" disabled={busy !== null} onClick={() => act("revoke", { action: "revoke", docId: d.docId, reason: "revoked from the ledger page" }, () => setMsg(`Access to ${d.title} revoked for the agent. The key is not re-wrapped, so it can no longer decrypt that document.`))}>Revoke</button>
                           ) : (
@@ -405,6 +567,7 @@ export default function LedgerPage() {
                   ))}
                 </tbody>
               </table>
+              {c.docs.some((d) => d.docId === inspectId) && <KeyPanel docId={inspectId!} data={inspection} loading={inspectBusy} />}
             </div>
           ))}
         </section>
