@@ -104,6 +104,13 @@ reaches the browser.
 **No document text is ever on the log** — only the hash of the ciphertext and
 wrapped keys. The ciphertext itself lives in the blob store beside the log.
 
+**Metadata is not encrypted.** The case label, document title, document type and
+size sit on the log in the clear, because a ledger nobody can browse is useless.
+So the body of a report is protected and the fact that *a party submitted a
+laboratory report to a case called "Angioedema after ramipril"* is not. The
+submission page says this next to the two fields it affects, and a real
+deployment would either accept it or move to opaque case references.
+
 ## Cryptography
 
 | Purpose | Primitive |
@@ -174,6 +181,25 @@ It does **not** prove:
   needs each party to hold its own key, which is a key-management problem rather
   than a ledger one.
 * **that a submitted document is true.** It proves provenance and integrity, not accuracy.
+
+## Submission links
+
+`/ledger` issues one link per submitting party, e.g. `/submit/86150859c297c3cabdcc`.
+Open it on any device and you can submit a document as that party — paste text
+or attach a `.txt` or `.pdf`, which is read in the browser so only its text is
+sent. The submitter then sees a receipt: the document reference, the encrypted
+size, the SHA-256 it was recorded under, which entry holds it, and who now has a
+key. They see nothing else on the ledger.
+
+The token is `sha256(secret | "submit-link" | partyId)` truncated to 20 hex
+characters, where the secret is `SURE_LINK_SECRET`, falling back to
+`SURE_DEMO_PASSPHRASE`. Nothing is stored, so links survive a restart and a
+wiped ledger. Changing the secret invalidates every link at once.
+
+**A link is a bearer credential.** Whoever holds it can submit in that party's
+name, and so can anyone they forward it to. That is precisely the part a real
+deployment replaces with authentication, and the UI says so rather than implying
+the link is a security control.
 
 ## Running it
 

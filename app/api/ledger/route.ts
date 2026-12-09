@@ -12,6 +12,7 @@ import {
   PARTIES,
   type SubmitDocInput,
 } from "@/lib/ledger";
+import { linkParty, linksAreGuessable, partyForToken, submitLinks } from "@/lib/ledger/links";
 import type { DocKind } from "@/lib/cases";
 import { rateLimited, clientKey } from "@/lib/ratelimit";
 
@@ -27,15 +28,24 @@ function bad(message: string, status = 400) {
 }
 
 /**
- * GET /api/ledger            → parties, cases, every block, chain status
- * GET /api/ledger?doc=<id>   → which key opens that document, and every step
+ * GET /api/ledger             → parties, cases, every block, chain status
+ * GET /api/ledger?doc=<id>    → which key opens that document, and every step
+ * GET /api/ledger?token=<t>   → which party a submission link acts as
  */
 export async function GET(req: NextRequest) {
   try {
     const doc = req.nextUrl.searchParams.get("doc");
     if (doc) return Response.json(await inspectDocument(doc));
+
+    const token = req.nextUrl.searchParams.get("token");
+    if (token) {
+      const partyId = partyForToken(token);
+      if (!partyId) return bad("That submission link is not valid. Ask for a current one.", 404);
+      return Response.json({ party: linkParty(partyId), guessable: linksAreGuessable(), storage: getStorage().kind });
+    }
+
     await ensureRegistered();
-    return Response.json(await ledgerState());
+    return Response.json({ ...(await ledgerState()), links: submitLinks(), linksGuessable: linksAreGuessable() });
   } catch (e) {
     return bad(e instanceof Error ? e.message : "the ledger could not be read", 500);
   }
@@ -58,8 +68,15 @@ export async function POST(req: NextRequest) {
 
   try {
     if (action === "submit") {
-      const source = String(body.source ?? "");
+      // Either an operator picking a party on the ledger page, or someone
+      // arriving with a submission link, which is the only thing that
+      // authorises them to submit in that party's name.
+      const token = typeof body.token === "string" ? body.token : null;
+      const source = token ? (partyForToken(token) ?? "") : String(body.source ?? "");
+      if (token && !source) return bad("That submission link is not valid. Ask for a current one.", 403);
       if (!PARTIES.some((p) => p.id === source && p.role === "source")) return bad("Choose one of the submitting parties.");
+      if (token && rateLimited("submitlink:" + clientKey(req), 8, 10 * 60 * 1000))
+        return bad("That link has been used several times just now. Wait a few minutes and try again.", 429);
       const raw = body.documents;
       if (!Array.isArray(raw) || raw.length === 0) return bad("Add at least one document.");
       if (raw.length > LIMITS.docs) return bad(`At most ${LIMITS.docs} documents per submission.`);
@@ -81,6 +98,12 @@ export async function POST(req: NextRequest) {
       if (total > LIMITS.total) return bad(`The submission totals more than ${LIMITS.total.toLocaleString()} characters.`, 413);
 
       const result = await submitCase(source, String(body.caseLabel ?? ""), documents);
+      // A link submitter gets a receipt only — the ledger's full state is not
+      // theirs to see, and they have no reason to need it.
+      if (token) {
+        const st = await ledgerState();
+        return Response.json({ ...result, entries: st.chain.blocks, chainOk: st.chain.ok, storage: st.storage.kind });
+      }
       return Response.json({ ...result, state: await ledgerState() });
     }
 

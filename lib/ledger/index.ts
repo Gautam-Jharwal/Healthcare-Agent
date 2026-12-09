@@ -76,6 +76,8 @@ export interface SubmitResult {
   caseLabel: string;
   docIds: string[];
   blocks: number;
+  /** What the submitter can be shown afterwards: a fingerprint, never the text. */
+  receipt: { docId: string; title: string; bytes: number; cipherHash: string; submitSeq: number; grantedTo: string[] }[];
 }
 
 /**
@@ -103,6 +105,7 @@ export async function submitCase(
   const label = caseLabel.trim().slice(0, 80) || "Untitled case";
   const ledgerCase = `${label}#${randomBytes(2).toString("hex")}`;
   const docIds: string[] = [];
+  const receipt: SubmitResult["receipt"] = [];
   let blocks = 0;
 
   for (const [i, d] of documents.entries()) {
@@ -122,7 +125,7 @@ export async function submitCase(
       cipherHash: sha256Hex(blob),
       bytes: blob.length,
     };
-    await appendBlock(storage, sourceKeys, "SUBMIT", submit);
+    const submitBlock = await appendBlock(storage, sourceKeys, "SUBMIT", submit);
     blocks++;
 
     // The source keeps its own access, and the agent is granted a separate
@@ -135,9 +138,17 @@ export async function submitCase(
     blocks++;
 
     docIds.push(docId);
+    receipt.push({
+      docId,
+      title: submit.title,
+      bytes: submit.bytes,
+      cipherHash: submit.cipherHash,
+      submitSeq: submitBlock.seq,
+      grantedTo: [def.name, "SURE agent"],
+    });
   }
 
-  return { ledgerCase, caseLabel: label, docIds, blocks };
+  return { ledgerCase, caseLabel: label, docIds, blocks, receipt };
 }
 
 /* ------------------------------------------------------------------ */
@@ -299,8 +310,19 @@ export async function readForAgent(target: ReadTarget, purpose = "ICSR case proc
         `The stored bytes of "${s.title}" no longer matches the hash recorded on the ledger. Pipeline halted. Recorded ${s.cipherHash.slice(0, 16)}…, found ${actual.slice(0, 16)}….`,
       );
 
-    const key = unwrapKey(grant.key, agentKeys.boxPrivate);
-    const text = decryptDocument(blob, key);
+    // A wrapping only opens with the key it was made for. If this fails after
+    // the grant verified, the agent's key is not the one the grant was wrapped
+    // for — almost always because SURE_AGENT_PASSPHRASE changed since then.
+    let text: string;
+    try {
+      text = decryptDocument(blob, unwrapKey(grant.key, agentKeys.boxPrivate));
+    } catch {
+      throw new Error(
+        `The key granted for "${s.title}" at entry ${grant.seq} does not open with the agent's current key. ` +
+          `SURE_AGENT_PASSPHRASE has almost certainly changed since the grant was written, and keys are derived from it. ` +
+          `Either restore the previous passphrase, or reset the ledger and submit again. Pipeline halted.`,
+      );
+    }
 
     documents.push({
       id: s.docId,
@@ -415,6 +437,9 @@ export async function inspectDocument(docId: string, storage: LedgerStorage = ge
   const hashMatches = storedHash === s.cipherHash;
   const grant = activeGrant(chain, docId, AGENT_ID);
   const agentBox = registered.find((p) => p.id === AGENT_ID)?.boxPublicKey;
+  // Does the passphrase in this environment still rebuild the key the agent
+  // registered? If not, every grant written before the change is unopenable.
+  const agentKeyMatches = agentBox ? keysFor(AGENT_ID).boxPublicKey === agentBox : null;
 
   const howItOpens: DocumentInspection["howItOpens"] = [
     {
@@ -442,8 +467,12 @@ export async function inspectDocument(docId: string, storage: LedgerStorage = ge
     },
     {
       step: "4 · Rebuild the agent's own key",
-      detail: `scrypt(SURE_AGENT_PASSPHRASE, "sure-ledger|${AGENT_ID}|box") gives the agent's X25519 private key${agentBox ? `, whose public half is ${fingerprint(agentBox)}` : ""}. It is derived for this request and then discarded.`,
-      ok: true,
+      detail:
+        `scrypt(SURE_AGENT_PASSPHRASE, "sure-ledger|${AGENT_ID}|box") gives the agent's X25519 private key${agentBox ? `, whose public half is ${fingerprint(agentBox)}` : ""}. ` +
+        (agentKeyMatches === false
+          ? "This does NOT match the key registered at the start of the log, so the passphrase has changed and nothing granted before the change will open."
+          : "It is derived for this request and then discarded."),
+      ok: agentKeyMatches !== false,
     },
     {
       step: "5 · Agree a shared secret",
@@ -487,7 +516,7 @@ export async function inspectDocument(docId: string, storage: LedgerStorage = ge
     cipherHash: s.cipherHash,
     storedHash,
     hashMatches,
-    agentCanRead: !!grant && hashMatches && status.ok,
+    agentCanRead: !!grant && hashMatches && status.ok && agentKeyMatches !== false,
     holders,
     history,
     howItOpens,

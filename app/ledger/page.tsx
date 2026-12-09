@@ -87,6 +87,8 @@ type State = {
   parties: PartyView[];
   cases: LedgerCaseSummary[];
   blocks: BlockView[];
+  links?: { partyId: string; name: string; about: string; token: string; path: string }[];
+  linksGuessable?: boolean;
   error?: string;
 };
 
@@ -204,6 +206,8 @@ export default function LedgerPage() {
   const [inspectId, setInspectId] = useState<string | null>(null);
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [inspectBusy, setInspectBusy] = useState(false);
+  const [origin, setOrigin] = useState("");
+  useEffect(() => { try { setOrigin(window.location.origin); } catch {} }, []);
 
   const allDocs = useMemo(
     () => (state?.cases ?? []).flatMap((c) => c.docs.map((d) => ({ ...d, ledgerCase: c.ledgerCase, caseLabel: c.caseLabel, sourceName: c.sourceName }))),
@@ -373,9 +377,61 @@ export default function LedgerPage() {
           </div>
         </section>
 
+        {/* ---------------------------------------------------------- links */}
+        <section style={{ marginTop: 30 }}>
+          <h2 style={{ fontSize: 20, marginBottom: 6 }}>Give a party its own submission link</h2>
+          <p className="small muted" style={{ marginBottom: 10 }}>
+            Send one of these to someone and they can submit a document as that party, from their own device, without seeing anything else on the
+            ledger. They get a receipt showing the fingerprint their document was recorded under; the document itself is encrypted on arrival and
+            appears here for you to select and run.
+          </p>
+          <div className="note-box">
+            <b>A link is the whole credential.</b> Anyone holding it can submit in that party&apos;s name, and so can anyone they forward it to.
+            That is what stands in for a login here — authentication is the part this demo does not have.
+            {state?.linksGuessable && <> These links are derived from a passphrase published in the source, so treat them as public until <code>SURE_LINK_SECRET</code> is set.</>}
+          </div>
+          <div className="matrix-wrap">
+            <table className="matrix ledger-table">
+              <thead>
+                <tr>
+                  <th style={{ textAlign: "left" }}>Party</th>
+                  <th style={{ textAlign: "left" }}>Link</th>
+                  <th>Copy</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(state?.links ?? []).map((l) => (
+                  <tr key={l.partyId}>
+                    <td style={{ textAlign: "left" }}>
+                      <b>{l.name}</b>
+                      <div className="small muted">{l.about}</div>
+                    </td>
+                    <td style={{ textAlign: "left" }}>
+                      <a className="fp" href={l.path} target="_blank" rel="noreferrer">{origin}{l.path}</a>
+                    </td>
+                    <td>
+                      <button
+                        className="btn sm ghost"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(`${origin}${l.path}`).then(
+                            () => setMsg(`The ${l.name} submission link is on your clipboard.`),
+                            () => setMsg(`Copy it from the address shown: ${origin}${l.path}`),
+                          );
+                        }}
+                      >
+                        Copy link
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
         {/* ---------------------------------------------------------- submit */}
         <section style={{ marginTop: 30 }}>
-          <h2 style={{ fontSize: 20, marginBottom: 10 }}>Submit as a party</h2>
+          <h2 style={{ fontSize: 20, marginBottom: 10 }}>Submit as a party yourself</h2>
           <p className="small muted" style={{ marginBottom: 10 }}>
             Each document is encrypted under a fresh key, the ciphertext is stored, and the submission is recorded with its hash. The party then
             wraps the key for itself and for the agent. Use synthetic data only.

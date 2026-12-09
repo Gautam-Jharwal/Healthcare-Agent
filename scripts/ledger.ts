@@ -295,6 +295,56 @@ const LABS = [
     /does not verify.*No document was read/s,
   );
 
+  /* ---------------------------------------------------------------- */
+  console.log("\nSubmission links");
+  {
+    const { submitLinks, partyForToken, tokenFor } = await import("../lib/ledger/links");
+    const links = submitLinks();
+    ok("there is a link for each submitting party, and none for the agent", links.length === 3 && !links.some((l) => l.partyId === "sure-agent"));
+    ok("a token resolves back to its own party", links.every((l) => partyForToken(l.token) === l.partyId));
+    ok("the three tokens differ", new Set(links.map((l) => l.token)).size === 3);
+    ok("a made-up token resolves to nobody", partyForToken("0".repeat(20)) === null);
+    ok("a token of the wrong length is refused", partyForToken("abc") === null);
+    ok("a token is case-insensitive to paste", partyForToken(links[0].token.toUpperCase()) === links[0].partyId);
+    const before = tokenFor("st-marys");
+    process.env.SURE_LINK_SECRET = "a-different-secret";
+    ok("changing the secret changes every link", tokenFor("st-marys") !== before);
+    ok("a link from the old secret stops working", partyForToken(before) === null);
+    delete process.env.SURE_LINK_SECRET;
+  }
+
+  console.log("\nA submission receipt tells the submitter nothing secret");
+  {
+    const r = await submitCase("city-lab", "Receipt check", [{ title: "Lab report", kind: "lab_report", text: LABS }]);
+    const rec = r.receipt[0];
+    ok("the receipt carries a hash, not the text", /^[0-9a-f]{64}$/.test(rec.cipherHash) && !JSON.stringify(rec).includes("Eosinophils"));
+    ok("the hash in the receipt is the hash on the log", rec.cipherHash === (await inspectDocument(rec.docId)).cipherHash);
+    ok("it names the entry the submission was recorded at", rec.submitSeq > 0);
+    ok("it says who can read the document", rec.grantedTo.includes("SURE agent") && rec.grantedTo.includes("City Diagnostics Lab"));
+  }
+
+  /* ---------------------------------------------------------------- */
+  console.log("\nA changed passphrase is explained, not dumped as a crypto error");
+  await storage.clear();
+  process.env.SURE_DEMO_PASSPHRASE = "ledger-test-sources";
+  process.env.SURE_AGENT_PASSPHRASE = "ledger-test-agent";
+  await ensureRegistered(storage);
+  const s4 = await submitCase("st-marys", "Passphrase check", [{ title: "Note", kind: "physician_note", text: NOTE }]);
+  ok("it reads with the passphrase it was granted under", (await readForAgent({ ledgerCase: s4.ledgerCase })).bundle.documents.length === 1);
+  process.env.SURE_AGENT_PASSPHRASE = "ledger-test-agent-CHANGED";
+  await throws(
+    "changing the agent passphrase gives a plain explanation",
+    () => readForAgent({ ledgerCase: s4.ledgerCase }),
+    /SURE_AGENT_PASSPHRASE has almost certainly changed/,
+  );
+  const insp2 = await inspectDocument(s4.docIds[0]);
+  ok("the inspector flags the mismatched key at step 4", !insp2.howItOpens[3].ok && /does NOT match the key registered/.test(insp2.howItOpens[3].detail));
+  ok("the inspector no longer claims the document is readable", !insp2.agentCanRead);
+  process.env.SURE_AGENT_PASSPHRASE = "ledger-test-agent";
+  ok("restoring the passphrase restores access", (await readForAgent({ ledgerCase: s4.ledgerCase })).bundle.documents.length === 1);
+  delete process.env.SURE_DEMO_PASSPHRASE;
+  delete process.env.SURE_AGENT_PASSPHRASE;
+
   await storage.clear();
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);
